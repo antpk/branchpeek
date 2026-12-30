@@ -18,6 +18,14 @@ A read-only page that shows what a branch changes. Rust for the git reader, serv
 - Put personal words to be caught in `docs/private/words.txt`, one per line. Git ignores it; never commit it.
 - The scan covers commit messages, authors and history too: deleting a value in a later commit does not clear it.
 
+## Pre-push hook
+
+`.githooks/pre-push` runs the scan on what a push publishes: the history of each pushed object, remote ref names and annotated tags. Uncommitted files are not scanned.
+
+- On: `git config --local core.hooksPath .githooks`. Off: `git config --local --unset core.hooksPath`.
+- It needs `npm ci --ignore-scripts` run in the worktree you push from.
+- Not covered: a worktree on a branch without `.githooks` pushes unscanned (the relative path resolves per worktree), `git push --no-verify` skips the hook, a push run from inside `.git` or with `--git-dir` from another folder does not find the relative hooks path and is unscanned, and text you write on GitHub (PR titles, descriptions, comments) is never scanned.
+
 ## Where things are
 
 - What each part does, its branch and when it is done: `docs/plan.md`.

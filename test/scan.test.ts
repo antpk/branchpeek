@@ -205,6 +205,56 @@ test("a secret made up in a merge commit, then removed", async () => {
   );
 });
 
+test("the tag a merge commit carries in its mergetag header", async () => {
+  const root = repository();
+  const secret = token();
+  const address = personal();
+  const head = git(root, "rev-parse", "HEAD");
+  // What merging a signed tag writes, without needing a signing key.
+  const raw = [
+    `tree ${git(root, "rev-parse", "HEAD^{tree}")}`,
+    `parent ${head}`,
+    `author Tester <${noreply}> 0 +0000`,
+    `committer Tester <${noreply}> 0 +0000`,
+    `mergetag object ${head}`,
+    " type commit",
+    " tag v1",
+    ` tagger Tester <${address}> 0 +0000`,
+    " ",
+    ` key ${secret}`,
+    "",
+    "Merge tag",
+    "",
+  ].join("\n");
+  const merge = execFileSync(
+    "git",
+    ["hash-object", "-t", "commit", "-w", "--stdin"],
+    { cwd: root, input: raw, encoding: "utf8" },
+  ).trim();
+  git(root, "update-ref", "refs/heads/main", merge);
+  const id = merge.slice(0, 12);
+  await expectFindings(
+    root,
+    [
+      `personal-email  commit ${id} mergetag:4`,
+      `github-pat  commit ${id} mergetag:6`,
+    ],
+    [secret, address],
+  );
+});
+
+test("a grafts file does not hide history", async () => {
+  const root = repository();
+  const secret = token();
+  write(root, "old.txt", secret);
+  const id = commit(root);
+  rmSync(join(root, "old.txt"));
+  commit(root);
+  // Makes HEAD look like it has no parents.
+  write(root, ".git/info/grafts", `${git(root, "rev-parse", "HEAD")}\n`);
+  await expectFindings(root, [`github-pat  commit ${id} old.txt:1`], [secret]);
+});
+
 test("S5: a personal author or committer email", async () => {
   for (const who of ["author", "committer"] as const) {
     const root = repository();
