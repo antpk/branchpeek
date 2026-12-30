@@ -248,6 +248,11 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             "text/javascript; charset=utf-8",
             crate::MAIN_JS,
         )),
+        Route::Style => Some(Response::content(
+            "text/css; charset=utf-8",
+            crate::STYLE_CSS,
+        )),
+        Route::Licences => Some(Response::content(TEXT, crate::NOTICES)),
         Route::List => Some(Response::content(
             HTML,
             pages::list(&shared.key, &shared.lock().folders, &[]),

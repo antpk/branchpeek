@@ -22,6 +22,7 @@ branchpeek url               # print the entrance address
 branchpeek status
 branchpeek stop
 branchpeek serve             # run in the foreground, for a service manager
+branchpeek licenses          # print the licence notices of what it is made of
 ```
 
 The first command starts a small server in the background, on `127.0.0.1:7420` (`--port` or `BRANCHPEEK_PORT` to change it). `--click` with no folder takes `T3CODE_WORKTREE_PATH`, else `T3CODE_PROJECT_ROOT`, else the current folder. Each folder has its own address. The entrance address is one fixed address for a button: it moves a new tab to the folder of the press that opened it, and lists the open folders when it cannot be sure.
@@ -59,4 +60,4 @@ cargo run -- stop
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The built program also holds others' code; `branchpeek licenses` prints their notices.

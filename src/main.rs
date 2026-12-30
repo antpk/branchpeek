@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,6 +17,7 @@ Usage: branchpeek [options] [folder]   open a folder and print its address
        branchpeek status               say whether the server runs
        branchpeek stop                 stop the server
        branchpeek serve                run the server in the foreground
+       branchpeek licenses             print the licence notices
 
 Options:
   --port N     the server's port (or BRANCHPEEK_PORT); default 7420, 0 picks one
@@ -39,6 +40,7 @@ enum Command {
     Status,
     Stop,
     Serve,
+    Licences,
     Version,
     Help,
 }
@@ -80,6 +82,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Command, Option<u1
         Some(b"status") => Command::Status,
         Some(b"stop") => Command::Stop,
         Some(b"serve") => Command::Serve,
+        Some(b"licenses") => Command::Licences,
         _ => Command::Open {
             folder: word,
             click,
@@ -101,6 +104,11 @@ fn parse_port(name: &str, value: &OsStr) -> Result<u16, String> {
 fn run(command: Command, port: Option<u16>) -> io::Result<ExitCode> {
     match command {
         Command::Help => print!("{HELP}"),
+        // Not `print!`, which panics when the reader, such as `head`, stops.
+        Command::Licences => match io::stdout().write_all(branchpeek::NOTICES.as_bytes()) {
+            Err(e) if e.kind() != io::ErrorKind::BrokenPipe => return Err(e),
+            _ => {}
+        },
         Command::Version => println!("branchpeek {}", env!("CARGO_PKG_VERSION")),
         Command::Open { folder, click } => {
             let folder = canonical(folder, click)?;

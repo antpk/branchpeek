@@ -57,7 +57,9 @@ npm run format           # Biome, rewrites files
 
 ## Conventions that differ from defaults
 
-- There is no bundler: `tsc` output ships as is. A new page file must be embedded in `src/lib.rs`; a non-TypeScript one must also be copied by `build:page`.
+- `scripts/build-page.ts` bundles the page with esbuild (one binary, no install script, and it can leave out parts of the components) into one `page/dist/main.js`; `tsc` only checks types. A new page file that is not imported by `page/src/main.ts` must be copied by the build script and embedded in `src/lib.rs`, with a route in `src/server/pages.rs`.
+- Grammars are the list in `page/src/highlight.ts`; only two themes are bundled. The build writes `notices.txt` from what is in the bundle and fails on a package or grammar with no licence text.
+- `tm-grammars` is only there for its NOTICE: keep it at the version whose grammars match `@shikijs/langs`.
 - Node runs `scripts/` and `test/` TypeScript directly: use erasable syntax only and import with the `.ts` extension.
 - Pin exact dependency versions and commit `package-lock.json` and `Cargo.lock`.
 - In CI, keep `contents: read`, no secrets, and pin actions to full commit SHAs.

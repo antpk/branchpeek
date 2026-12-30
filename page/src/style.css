@@ -1,0 +1,13 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 1rem;
+}
+
+h1 {
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}

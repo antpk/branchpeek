@@ -1,0 +1,105 @@
+---
+title: 'The page: file tree and side-by-side diff'
+type: feature
+ticket: ''
+created: '2026-12-30'
+status: in-progress
+baseline_revision: 'c33f3aeeb1009fc3a9f8e7bc9b52530ff0316a42'
+route: full
+route_source: auto
+risk: high
+review: ''
+review_source: ''
+lenses_ran: []
+review_loop_iteration: 0
+context: ['docs/plan.md', '_bmad-output/deferred-work.md']
+---
+
+<frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
+
+## Intent
+
+**Problem:** The server shows only a folder's path. The owner cannot review a branch.
+
+**Approach:** Private JSON routes over `branchpeek::git`, and a bundled page with `@pierre/trees` on the left and `@pierre/diffs` on the right. Success: the owner can review a real branch with it.
+
+## Boundaries & Constraints
+
+**Always:** The repository is never changed. Loopback only; key and request checks as they are; a folder's address never shows another folder. File names and content are hostile until shown as text; content travels only as JSON data. No inline or outside scripts, nothing loaded from the internet. All files in the tree by default, with a "Changes only" switch; unchanged files open in full. New, modified, moved, deleted marked by colour and a letter; untracked and conflicted told apart. The page says in words what is compared, and shows repository, folder and branch (also in the tab title). Light and dark follow the system. Usable at 600 to 700 px and with the keyboard. Licence notices travel with the program.
+
+**Never:** PR comparison or a dead button for it, comments, AI, committing, inbox, file watching.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | State | Behaviour |
+|---|---|---|
+| Start | on a branch other than the default target | Branch → target; otherwise Uncommitted |
+| Nothing changed / no commits / detached / unrelated histories / not a repository / server stopped | | a plain sentence; the tree still shows files where it can |
+| Unviewable | binary, too large, symlink, submodule, not UTF-8, identical sides | a plain sentence |
+| Stale | working tree or base moved after the list was read | server says stale; page reloads the list, then the file |
+| Folder | deleted, or replaced by another or a symlink since opened | refused, plain sentence |
+| Slow git | longer than the deadline | killed; plain sentence |
+| 50,000 files | | tree usable; measured |
+
+</frozen-after-approval>
+
+## Code Map
+
+- `src/git/mod.rs` -- `Repository::open/facts/resolve`; `list.rs::files` already returns ALL non-ignored files; `read.rs::read(base, path, old_path)` returns `Versions`; `Base` is opaque, keep it server-side. `MAX_FILE_BYTES` 2 MiB.
+- `src/git/run.rs:81-163` -- the single spawn point `Git::output`; no timeout.
+- `src/server/pages.rs:28-53` -- `route()`; queries are stripped; `facts()` and `json_string` hand-written. `src/server/mod.rs:247-285` -- `respond()`, run git outside the state lock; `MAX_CONNECTIONS` 32, handler time unbounded.
+- `src/server/state.rs:283-350` -- `Folders` canonicalizes once, never rechecks.
+- `src/server/http.rs:170-228` -- request checks (do not change), CSP and headers; statuses lack 409/500/503.
+- `src/lib.rs` embeds `page/dist/`; `tests/server.rs` has `Sandbox`; `tests/git/fixture.rs` makes repos; `test/page.test.ts` stubs `document`.
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] S1 `src/git/{run,mod}.rs` -- a deadline on a `Repository`: every git process group is killed when it passes; distinct timeout error.
+- [ ] P1 `package.json`, `scripts/build-page.ts`, `src/lib.rs`, `src/server/{http,pages,mod}.rs`, `src/main.rs`, `AGENTS.md` -- esbuild bundle of page with the components, stubbed to chosen grammars and two themes; CSS route; CSP `style-src-attr 'unsafe-inline'`; generated third-party notices embedded, `branchpeek licenses`.
+- [ ] S2 `src/server/{api,mod,pages,state,http}.rs` -- facts, list and file routes; folder and repository identity check; 30 s deadline per request; at most 2 git requests at once.
+- [ ] P2 `page/src/model.ts` + tests -- parse the data, tree paths (collisions), default comparison, sentences, change order.
+- [ ] P3 `page/src/*` -- tree side: header, comparison picker, tree, marks, switch, filter, resize/hide.
+- [ ] P4 `page/src/*` -- diff side: split/unified, full file, sentences, next/previous change and file, keys.
+- [ ] P5 `page/src/*` -- fresh data (button, focus, stale), states and errors.
+- [ ] Made-up repository, screenshots, measurements.
+
+**Acceptance Criteria:**
+- WHEN a folder is opened, the system shall list every non-ignored file and show the chosen file's two versions.
+- WHEN a request names a target that facts does not list, or a snapshot or index that does not exist, the system shall refuse it.
+- WHEN names or contents hold markup, the system shall show them as text.
+- WHEN data is reloaded, the system shall keep the chosen file and scroll position.
+- `npm run check` passes and stays well under two minutes.
+
+## Implementation Notes
+
+The hub's brief stands for plan approval: it asks for a working version and screenshots before the user sees the plan.
+
+## Plan Change Log
+
+## Review Triage Log
+
+## Design Notes
+
+**Routes**, under the existing `/<key>/f/<id>/`; no query strings, so request parsing is unchanged:
+
+- `facts` -> `{"folder","root","name","head":{"kind":"branch"|"detached"|"unborn","name"},"operation":null|"merge"|"rebase"|"cherry-pick"|"revert","defaultTarget":null|HEX,"targets":[{"name","ref":HEX,"remote":bool}]}`. HEX is the full ref's bytes. `defaultTarget` equals one `ref`.
+- `list` (Uncommitted) and `list/HEX` (Branch) -> `{"snapshot":N,"base":null|"<commit>","files":[F,...]}`. F is `"path"` for an unchanged plain file, else `["path","CODE"]` or `["path","CODE","oldPath"]`. CODE is one of `.NMRD` (R = moved), then any of `u` untracked, `c` conflicted, `l` symlink, `s` submodule. A path that is not UTF-8 is shown with `\xNN` escapes.
+- `file/N/I` -> `{"old":V,"new":V}`; V is `{"type":"missing"|"text"|"not_utf8"|"binary"|"too_large"|"symlink"|"submodule", "text"?, "size"?, "limit"?, "target"?, "commit"?}`.
+- Errors: `{"error":CODE,"message":"plain sentence"}`. CODE: `stale` 409 (includes an unknown snapshot), `repository` 422 (not a repository, no commits, unrelated histories, unknown target), `folder` 410, `busy` 503, `timeout` 504, `failed` 500.
+
+**Snapshot:** the server keeps the last 4 lists (folder, `Base`, entries, and a size/mtime/ctime/inode stamp of each working file). `file` resolves the base again and checks the stamp before and after reading; a difference is `stale`. So the page can only read listed files, never names a path, and cannot mix two moments unnoticed.
+
+**Bundler:** esbuild, exact pin: one binary, no install script, no plugins needed beyond aliasing. One `main.js`, no splitting. Grammars: the common set without ruby and php (by far the largest). Themes: Pierre light and dark.
+
+**CSP:** only `style-src-attr 'unsafe-inline'` is added: the diff component writes token colours and grid spans as `style` attributes. Its injected `<style>` elements stay blocked; theme defaults apply.
+
+**Component limits:** the tree has no conflicted status or old path (row decoration), and cannot hold a file and a folder of one name (the page renames the deleted one). The diff has no next-change call (computed from hunks) and shows nothing for an unbundled language (force `text`).
+
+## Verification
+
+**Commands:**
+- `npm run check` -- expected: passes, under two minutes.
+
+**Manual checks:**
+- Real page at 1400 (light, dark) and 650 wide, and Changes only, on a made-up repository; no CSP violations except the known injected styles; 50,000 files.

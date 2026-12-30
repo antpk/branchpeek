@@ -8,8 +8,8 @@
     "node": ">=26"
   },
   "scripts": {
-    "build:page": "tsc -p page/tsconfig.json && cp page/index.html page/dist/",
-    "types": "tsc -p page/tsconfig.json --noEmit && tsc -p tsconfig.json",
+    "build:page": "node scripts/build-page.ts",
+    "types": "tsc -p page/tsconfig.json && tsc -p tsconfig.json",
     "lint": "biome ci",
     "format": "biome check --write",
     "test": "node --test \"test/**/*.test.ts\"",
@@ -17,7 +17,14 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@pierre/diffs": "1.7.3",
+    "@pierre/theme": "2.1.0",
+    "@pierre/trees": "1.5.0",
+    "@shikijs/langs": "4.8.3",
     "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "shiki": "4.8.3",
+    "tm-grammars": "1.34.4",
     "typescript": "7.1.2"
   }
 }

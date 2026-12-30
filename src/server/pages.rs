@@ -10,6 +10,8 @@ use super::state::{Folders, Key, id_hex};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Route<'a> {
     Script,
+    Style,
+    Licences,
     Entrance,
     List,
     /// The folder address without its trailing slash, the folder page, and its
@@ -24,8 +26,14 @@ pub enum Route<'a> {
 /// The route of a target, and whether the target holds the right key.
 pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
     let path = target.split_once('?').map_or(target, |(path, _)| path);
-    if path == "/main.js" {
-        return (Route::Script, false);
+    let open = match path {
+        "/main.js" => Some(Route::Script),
+        "/style.css" => Some(Route::Style),
+        "/licenses.txt" => Some(Route::Licences),
+        _ => None,
+    };
+    if let Some(route) = open {
+        return (route, false);
     }
     let after_slash = path.strip_prefix('/').unwrap_or(path);
     let (candidate, rest) = match after_slash.split_once('/') {
@@ -150,11 +158,13 @@ mod tests {
     }
 
     #[test]
-    fn routes_need_the_key_except_the_script() {
+    fn routes_need_the_key_except_the_page_files() {
         let temp = Temp::new("route");
         let key = &temp.1;
         let k = key.as_str();
         assert_eq!(route("/main.js?v=1", key), (Route::Script, false));
+        assert_eq!(route("/style.css", key), (Route::Style, false));
+        assert_eq!(route("/licenses.txt", key), (Route::Licences, false));
         for (rest, expected) in [
             ("/", Route::List),
             ("/?a=/b", Route::List),

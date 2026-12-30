@@ -455,6 +455,7 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
     for header in [
         "Content-Security-Policy: default-src 'none'",
         "script-src 'self'",
+        "style-src 'self'; style-src-attr 'unsafe-inline';",
         "connect-src 'self'",
         "frame-ancestors 'none'",
         "X-Content-Type-Options: nosniff",
@@ -473,6 +474,15 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
         "{}",
         script.head
     );
+    for (path, content_type) in [
+        ("/style.css", "text/css; charset=utf-8"),
+        ("/licenses.txt", "text/plain; charset=utf-8"),
+    ] {
+        let reply = get(a.port, path);
+        assert_eq!(reply.status, 200, "{path}");
+        assert!(reply.head.contains(content_type), "{}", reply.head);
+        assert!(!reply.body.is_empty(), "{path}");
+    }
     let bare = get(a.port, a.path.trim_end_matches('/'));
     assert_eq!(bare.location(), a.path);
 
