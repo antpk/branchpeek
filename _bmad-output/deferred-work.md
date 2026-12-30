@@ -16,3 +16,12 @@
 - source_plan: `_bmad-output/plan-local-server.md`
   summary: Part 4, when it reads files of an open folder, must check the folder is still the one opened (deleted, or replaced by a symlink since).
   evidence: `Folders::open` canonicalizes once and nothing rechecks. Today only the path is served, so nothing is exposed yet.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. A tab that arrives more than 1 s before its own command opens the folder of the last used click, if that click was within 10 s. Possible remedy, not built: a folder page opened by following a used click could keep listening briefly and move if a newer click arrives.
+  evidence: Rule 2 in `src/server/entrance.rs`. The command is written before the page is opened, so this should be rare, and the header names the branch.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. A click that no tab took (its page never loaded) is taken at once, with no settle, by a later tab that arrives before its own command. Same possible remedy.
+  evidence: Rule 1 in `src/server/entrance.rs`.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. With a tab already waiting, the first click goes to it at once, even if it belongs to another button's tab, instead of listing both folders. Same possible remedy.
+  evidence: Rule 1 in `src/server/entrance.rs`; the oldest entering tab claims.
