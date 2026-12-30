@@ -48,7 +48,12 @@ It also showed two timing problems, because T3 Code opens the page as soon as th
 1. **First click: error page.** The server was not ready yet. A reload fixed it.
 2. **Second click: old information.** The page loaded before the running server was told about the new click, so it could show the wrong branch.
 
-Ideas to weigh up in part 3, not yet tested:
+What part 3 built for them, tested with made-up clicks and not yet with T3 Code: the server stays in the background, and the fixed address is an entrance that sends a new tab to the folder of its press, or lists the open folders when unsure.
 
-- Keep the server running in the background, so the page is always there.
-- Let an open page update itself when a new click arrives, and show which repository and branch it is showing.
+## Notes for later parts
+
+- Part 4: repository and branch go on the page and in the tab title, beside the folder. The page's content security policy may need widening for the tree and diff components.
+- Part 5: the action runs `branchpeek --click` and opens the address from `branchpeek url`, which is private and must not be committed.
+- Part 5: a first press with no server running still gets an error page; starting at login fixes it.
+- Part 5: T3 Code may stop a terminal's child processes when a thread settles, and the server's own session may not be enough to survive that. Starting at login avoids it.
+- Part 5: from reading T3 Code's source (not run): the desktop app reaches `127.0.0.1` on the code machine with the address unchanged, and opens a new tab on every run without retrying. The web app on a second machine may use the machine's network address instead, which the server refuses.

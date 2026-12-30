@@ -2,7 +2,7 @@
 
 # Branchpeek
 
-A read-only page that shows what a branch changes. Rust for the git reader, server and `branchpeek` command; TypeScript for the browser page only. Early days: the program only prints its version.
+A read-only page that shows what a branch changes. Rust for the git reader, server and `branchpeek` command; TypeScript for the browser page only. Early days: the command and local server work; the page is a placeholder.
 
 ## Rules for every part
 
@@ -48,6 +48,12 @@ npm run format           # Biome, rewrites files
 - On a fresh checkout, run `npm run build:page` before any cargo build, clippy or test: `src/lib.rs` embeds `page/dist/` at compile time.
 - Rebuild the page after editing `page/`, or cargo embeds the old one.
 - The first scan downloads gitleaks, so it needs the network.
+
+## The server and command
+
+- When running the program yourself, set `BRANCHPEEK_STATE_DIR` to a temporary folder and `BRANCHPEEK_PORT=0`, then `branchpeek stop`. Otherwise it replaces the user's running server.
+- Tests of the program do the same, with a temporary `HOME` and a cleared environment. They must never reach the real state folder.
+- The entrance address holds a secret key: never commit or log it. Renew it by deleting `key` in the state folder and restarting.
 
 ## Conventions that differ from defaults
 

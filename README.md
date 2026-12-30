@@ -2,7 +2,7 @@
 
 See what a branch changes: the project's files on the left, a side-by-side diff on the right.
 
-**Status:** just started. There is nothing to install yet. See the [plan](docs/plan.md).
+**Status:** early. The command and its local server work; the page only names the folder it shows. See the [plan](docs/plan.md).
 
 ## What it will do
 
@@ -10,6 +10,27 @@ See what a branch changes: the project's files on the left, a side-by-side diff 
 - Compare uncommitted work, a whole branch, or a pull request with where it will merge
 - Open from a [T3 Code](https://github.com/pingdotgg/t3code) button or a browser, also when the code is on another machine
 - Only ever read your repository, never change it
+
+## Running it
+
+Linux and macOS.
+
+```sh
+branchpeek [folder]          # open a folder and print its address
+branchpeek --click [folder]  # the same, and count it as a button press
+branchpeek url               # print the entrance address
+branchpeek status
+branchpeek stop
+branchpeek serve             # run in the foreground, for a service manager
+```
+
+The first command starts a small server in the background, on `127.0.0.1:7420` (`--port` or `BRANCHPEEK_PORT` to change it). Each folder has its own address. The entrance address is one fixed address for a button: it moves a new tab to the folder of the press that opened it, and lists the open folders when it cannot be sure.
+
+**The entrance address is private.** It holds a secret key that lets whoever has it read the pages. Do not commit it or put it in a file that is committed. To renew it, delete the `key` file in the state folder (`$BRANCHPEEK_STATE_DIR`, else `$XDG_STATE_HOME/branchpeek`, else `~/.local/state/branchpeek`), then run `branchpeek stop`.
+
+What the key does not protect against: root and programs running as you, another user of the machine who takes the port first and imitates the page, and another user tying up connections.
+
+Two limits of the entrance, because a browser tab carries nothing that ties it to a command. Two buttons pressed within a fraction of a second can send the first tab to the second folder. A press whose tab never loaded can, within 10 seconds, be taken by another tab whose own command is slow. The page always names the folder it shows.
 
 ## Working on it
 
@@ -27,6 +48,14 @@ git config --local core.hooksPath .githooks
 ```
 
 To also catch words of your own, list them one per line in `docs/private/words.txt`, which git ignores.
+
+A development build replaces a running server of another build. Give it its own state folder and port, so that it leaves your installed one alone:
+
+```sh
+export BRANCHPEEK_STATE_DIR="$(mktemp -d)" BRANCHPEEK_PORT=0
+cargo run -- .
+cargo run -- stop
+```
 
 ## Licence
 
