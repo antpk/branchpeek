@@ -6,4 +6,5 @@ mod moves;
 mod open;
 mod path;
 mod read;
+mod safety;
 mod targets;

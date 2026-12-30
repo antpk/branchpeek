@@ -5,6 +5,7 @@ mod moves;
 mod path;
 mod read;
 mod run;
+mod scratch;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -249,11 +250,12 @@ impl Repository {
     }
 
     /// Git for an operation that reads working files, with every filter now
-    /// configured switched off. Settings can change while a repository is
+    /// configured switched off and a split index kept as it is. Settings can change while a repository is
     /// open, so call this afresh for each such operation.
     fn working_git(&self) -> Result<Git, Error> {
         let mut git = self.git.clone();
         git.disable_filters()?;
+        self.keep_shared_index(&mut git)?;
         Ok(git)
     }
 

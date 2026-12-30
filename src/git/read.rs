@@ -7,12 +7,13 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::PathBuf;
 
 use super::list::{
     Object, Paths, SUBMODULE, SYMLINK, Sources, read_index, read_tree, read_untracked,
 };
 use super::run::Git;
-use super::{Base, Error, MAX_FILE_BYTES, RepoPath, Repository, path_from, text};
+use super::{Base, Error, MAX_FILE_BYTES, RepoPath, Repository, text};
 
 /// A NUL byte among this many first bytes makes a file binary.
 const BINARY_PROBE: usize = 8000;
@@ -51,6 +52,31 @@ pub enum Version {
     Submodule {
         commit: Option<String>,
     },
+}
+
+/// Tells which paths are inside a git folder, which need not be named `.git`.
+/// Folders are compared as files, not by their spelling, and each is looked at
+/// once.
+pub(super) struct GitDirs {
+    root: PathBuf,
+    ids: Vec<(u64, u64)>,
+    seen: HashMap<Vec<u8>, bool>,
+}
+
+impl GitDirs {
+    pub(super) fn hold(&mut self, path: &RepoPath) -> bool {
+        let bytes = path.as_bytes();
+        let ends = bytes.iter().enumerate().filter(|&(_, &b)| b == b'/');
+        ends.map(|(end, _)| &bytes[..end]).any(|folder| {
+            if let Some(&inside) = self.seen.get(folder) {
+                return inside;
+            }
+            let full = self.root.join(OsStr::from_bytes(folder));
+            let inside = fs::metadata(full).is_ok_and(|m| self.ids.contains(&(m.dev(), m.ino())));
+            self.seen.insert(folder.to_vec(), inside);
+            inside
+        })
+    }
 }
 
 /// What stands for the new side.
@@ -119,7 +145,7 @@ impl Repository {
         path: &RepoPath,
         sources: &Sources,
     ) -> Result<Working, Error> {
-        if self.in_git_dir(git, path)? {
+        if self.git_dirs()?.hold(path) {
             return Ok(Working::Other(Version::Missing));
         }
         let mode = self.working_mode(path, sources, &mut HashMap::new());
@@ -161,22 +187,18 @@ impl Repository {
         Ok(Working::Other(version))
     }
 
-    /// Whether `path` is inside this repository's git folder, which need not be
-    /// named `.git`. Folders are compared as files, not by their spelling.
-    fn in_git_dir(&self, git: &Git, path: &RepoPath) -> Result<bool, Error> {
-        let common = path_from(git.run(&["rev-parse", "--git-common-dir"])?);
-        let mut git_dirs = Vec::new();
-        for dir in [&self.git_dir, &self.root.join(common)] {
+    /// The folders this repository keeps git's own files in.
+    pub(super) fn git_dirs(&self) -> Result<GitDirs, Error> {
+        let mut ids = Vec::new();
+        for dir in [&self.git_dir, &self.common_dir()?] {
             let metadata = fs::metadata(dir)?;
-            git_dirs.push((metadata.dev(), metadata.ino()));
+            ids.push((metadata.dev(), metadata.ino()));
         }
-        let parents = path.as_path().ancestors().skip(1);
-        Ok(parents
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .any(|parent| {
-                fs::metadata(self.root.join(parent))
-                    .is_ok_and(|m| git_dirs.contains(&(m.dev(), m.ino())))
-            }))
+        Ok(GitDirs {
+            root: self.root.clone(),
+            ids,
+            seen: HashMap::new(),
+        })
     }
 
     /// Opens a regular file reached through real folders only, and tells its

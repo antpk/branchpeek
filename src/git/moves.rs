@@ -4,16 +4,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::list::{Paths, SYMLINK, Sources, hash_files};
 use super::read::read_limited;
 use super::run::Git;
-use super::{Entry, Error, Kind, MAX_FILE_BYTES, RepoPath, Repository, State, path_from};
+use super::{Entry, Error, Kind, MAX_FILE_BYTES, RepoPath, Repository, State};
 
 /// Limits of the comparison by similarity, for each side.
 const MAX_FILES: usize = 1000;
@@ -168,19 +163,9 @@ impl Repository {
             return Ok(Vec::new());
         }
 
-        // Checked before anything is made: not even that may touch the repository.
-        let temp = std::env::temp_dir().canonicalize()?;
-        let common = git.run(&["rev-parse", "--git-common-dir"])?;
-        for inside in [
-            &self.root,
-            &self.git_dir,
-            &self.root.join(path_from(common)),
-        ] {
-            if temp.starts_with(inside.canonicalize()?) {
-                return Ok(Vec::new());
-            }
-        }
-        let scratch = Scratch::new(&temp)?;
+        let Some(scratch) = self.scratch()? else {
+            return Ok(Vec::new());
+        };
 
         // Each side: entry positions, in the order of their copies.
         let mut sides = [Vec::new(), Vec::new()];
@@ -320,31 +305,4 @@ fn next_blob<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     let content = after.get(..size)?;
     *rest = after.get(size + 1..)?;
     Some(content)
-}
-
-/// A new temporary folder only its owner can enter, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(parent: &Path) -> io::Result<Scratch> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos());
-        let name = format!(
-            "branchpeek-moves-{}-{}-{nanos}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let path = parent.join(name);
-        // Fails if anything has the name already.
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
-        Ok(Scratch(path))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

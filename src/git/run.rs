@@ -3,10 +3,12 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use super::Error;
+use super::scratch::Scratch;
 
 /// No index refresh, no fetch, no transport, no prompt.
 const ENV: [(&str, &str); 5] = [
@@ -30,6 +32,8 @@ pub(super) struct Git {
     dir: PathBuf,
     /// Settings that switch off the filters found by [`Git::disable_filters`].
     filters: Vec<(OsString, &'static str)>,
+    /// A git folder to use instead, and the working folder that goes with it.
+    git_dir: Option<(Arc<Scratch>, PathBuf)>,
 }
 
 #[derive(Debug)]
@@ -60,6 +64,7 @@ impl Git {
         Git {
             dir: dir.into(),
             filters: Vec::new(),
+            git_dir: None,
         }
     }
 
@@ -84,6 +89,10 @@ impl Git {
         }
         command.env_remove("SSH_ASKPASS");
         command.envs(ENV);
+        if let Some((git_dir, root)) = &self.git_dir {
+            command.env("GIT_DIR", &git_dir.0);
+            command.env("GIT_WORK_TREE", root);
+        }
         let config = CONFIG
             .iter()
             .map(|&(key, value)| (OsStr::new(key), value))
@@ -146,6 +155,11 @@ impl Git {
         } else {
             Err(output.error())
         }
+    }
+
+    /// Makes later calls use `git_dir` for the working folder `root`.
+    pub fn use_git_dir(&mut self, git_dir: Arc<Scratch>, root: &Path) {
+        self.git_dir = Some((git_dir, root.to_owned()));
     }
 
     /// Finds every filter in any config and switches it off for later calls,

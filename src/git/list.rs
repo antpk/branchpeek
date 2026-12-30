@@ -102,6 +102,12 @@ impl Repository {
         }
         read_index(&git, None, &mut paths)?;
         read_untracked(&git, None, &mut paths)?;
+        // A git folder under another name lists as untracked; `read` refuses
+        // its files, so they are not listed either.
+        let mut git_dirs = self.git_dirs()?;
+        paths.retain(|path, sources| {
+            sources.base.is_some() || sources.index.is_some() || !git_dirs.hold(path)
+        });
         if let Some(commit) = base.commit() {
             read_changes(&git, commit, &mut paths)?;
         }
