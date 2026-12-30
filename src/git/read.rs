@@ -1,0 +1,327 @@
+//! Both versions of one file. The paths come from outside, so each is looked up
+//! by itself and nothing git does not list is ever opened.
+
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::PathBuf;
+
+use super::list::{
+    Object, Paths, SUBMODULE, SYMLINK, Sources, read_index, read_tree, read_untracked,
+};
+use super::run::Git;
+use super::{Base, Error, MAX_FILE_BYTES, RepoPath, Repository, text};
+
+/// A NUL byte among this many first bytes makes a file binary.
+const BINARY_PROBE: usize = 8000;
+
+/// Opening a pipe with this does not wait for a writer.
+#[cfg(target_os = "linux")]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(not(target_os = "linux"))]
+const O_NONBLOCK: i32 = 0x4;
+
+/// A file at the base and in the working folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Versions {
+    pub old: Version,
+    pub new: Version,
+}
+
+/// One side of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Version {
+    Missing,
+    Text(String),
+    NotUtf8(Vec<u8>),
+    Binary {
+        size: u64,
+    },
+    TooLarge {
+        size: u64,
+        limit: u64,
+    },
+    Symlink {
+        target: Vec<u8>,
+    },
+    /// `commit` is `None` when it cannot be known, as in a repository inside
+    /// this one that has no commit.
+    Submodule {
+        commit: Option<String>,
+    },
+}
+
+/// Tells which paths are inside a git folder, which need not be named `.git`.
+/// Folders are compared as files, not by their spelling, and each is looked at
+/// once.
+pub(super) struct GitDirs {
+    root: PathBuf,
+    ids: Vec<(u64, u64)>,
+    seen: HashMap<Vec<u8>, bool>,
+}
+
+impl GitDirs {
+    pub(super) fn hold(&mut self, path: &RepoPath) -> bool {
+        let bytes = path.as_bytes();
+        let ends = bytes.iter().enumerate().filter(|&(_, &b)| b == b'/');
+        ends.map(|(end, _)| &bytes[..end]).any(|folder| {
+            if let Some(&inside) = self.seen.get(folder) {
+                return inside;
+            }
+            let full = self.root.join(OsStr::from_bytes(folder));
+            let inside = fs::metadata(full).is_ok_and(|m| self.ids.contains(&(m.dev(), m.ino())));
+            self.seen.insert(folder.to_vec(), inside);
+            inside
+        })
+    }
+}
+
+/// What stands for the new side.
+enum Working {
+    /// The bytes of a regular file.
+    File(Vec<u8>),
+    /// Anything else on disk, or nothing.
+    Other(Version),
+    /// A sparse checkout left the file out: this index entry stands for it.
+    /// Its blob is as stored, so the old one is compared as stored too.
+    Index(Version),
+}
+
+impl Repository {
+    /// The file at `path` in the working folder, and at `old_path` (by default
+    /// `path`) in the base. `old_path` gives base content only.
+    pub fn read(
+        &self,
+        base: &Base,
+        path: &RepoPath,
+        old_path: Option<&RepoPath>,
+    ) -> Result<Versions, Error> {
+        let git = self.working_git()?;
+        let mut paths = Paths::new();
+        if let Some(commit) = base.commit() {
+            read_tree(&git, commit, Some(path), &mut paths)?;
+        }
+        read_index(&git, Some(path), &mut paths)?;
+        read_untracked(&git, Some(path), &mut paths)?;
+        // A folder's name also matches what is in it: take the exact path only.
+        // A path in none of the three, such as an ignored file, is not read.
+        let sources = paths.remove(path);
+        let working = match &sources {
+            Some(sources) => self.working_side(&git, path, sources)?,
+            None => Working::Other(Version::Missing),
+        };
+
+        let conflicted = sources.as_ref().is_some_and(|sources| sources.conflicted);
+
+        let old_object = match old_path {
+            None => sources.and_then(|sources| sources.base),
+            Some(old_path) => {
+                let mut paths = Paths::new();
+                if let Some(commit) = base.commit() {
+                    read_tree(&git, commit, Some(old_path), &mut paths)?;
+                }
+                paths.remove(old_path).and_then(|sources| sources.base)
+            }
+        };
+        let old = match old_object {
+            // Line endings follow the rules of the file it is compared with.
+            Some(object) => base_side(&git, path, &object, &working)?,
+            None => Version::Missing,
+        };
+        let new = match working {
+            Working::File(bytes) => content(bytes),
+            Working::Other(version) | Working::Index(version) => version,
+        };
+        // A conflicted path is listed even with no version on either side.
+        if old == Version::Missing && new == Version::Missing && !conflicted {
+            return Err(Error::NotFound);
+        }
+        Ok(Versions { old, new })
+    }
+
+    fn working_side(
+        &self,
+        git: &Git,
+        path: &RepoPath,
+        sources: &Sources,
+    ) -> Result<Working, Error> {
+        if self.git_dirs()?.hold(path) {
+            return Ok(Working::Other(Version::Missing));
+        }
+        let mode = self.working_mode(path, sources, &mut HashMap::new());
+        let version = match mode {
+            None => {
+                return match sources.index.as_ref().filter(|_| sources.skip_worktree) {
+                    Some(object) => stored(git, object).map(Working::Index),
+                    None => Ok(Working::Other(Version::Missing)),
+                };
+            }
+            Some(SUBMODULE) => Version::Submodule {
+                commit: self.submodule_commit(git, path, sources)?,
+            },
+            Some(SYMLINK) => {
+                let target = fs::read_link(self.root.join(path.as_path()));
+                // Looked at again, so that a parent swapped for a link is seen.
+                match target {
+                    Ok(target) if self.working_mode(path, sources, &mut HashMap::new()) == mode => {
+                        Version::Symlink {
+                            target: target.into_os_string().into_vec(),
+                        }
+                    }
+                    _ => Version::Missing,
+                }
+            }
+            Some(_) => match self.open_regular(path, sources)? {
+                None => Version::Missing,
+                Some((_, size)) if size > MAX_FILE_BYTES => too_large(size),
+                Some((file, _)) => {
+                    let bytes = read_limited(file)?;
+                    let size = bytes.len() as u64;
+                    if size <= MAX_FILE_BYTES {
+                        return Ok(Working::File(bytes));
+                    }
+                    too_large(size)
+                }
+            },
+        };
+        Ok(Working::Other(version))
+    }
+
+    /// The folders this repository keeps git's own files in.
+    pub(super) fn git_dirs(&self) -> Result<GitDirs, Error> {
+        let mut ids = Vec::new();
+        for dir in [&self.git_dir, &self.common_dir()?] {
+            let metadata = fs::metadata(dir)?;
+            ids.push((metadata.dev(), metadata.ino()));
+        }
+        Ok(GitDirs {
+            root: self.root.clone(),
+            ids,
+            seen: HashMap::new(),
+        })
+    }
+
+    /// Opens a regular file reached through real folders only, and tells its
+    /// size. `None` when there is no such file. Never waits on a pipe, and
+    /// never gives a file other than the one that was looked at.
+    pub(super) fn open_regular(
+        &self,
+        path: &RepoPath,
+        sources: &Sources,
+    ) -> io::Result<Option<(File, u64)>> {
+        let full = self.root.join(path.as_path());
+        // Looked at afresh each time, before and after opening.
+        let check = || {
+            let mode = self.working_mode(path, sources, &mut HashMap::new())?;
+            let metadata = fs::symlink_metadata(&full).ok()?;
+            (mode != SYMLINK && metadata.is_file()).then_some((metadata.dev(), metadata.ino()))
+        };
+        let Some(before) = check() else {
+            return Ok(None);
+        };
+        let file = match File::options()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&full)
+        {
+            Ok(file) => file,
+            // Removed since it was looked at.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let opened = file.metadata()?;
+        let same =
+            opened.is_file() && (opened.dev(), opened.ino()) == before && check() == Some(before);
+        Ok(same.then_some((file, opened.len())))
+    }
+}
+
+/// At most one byte more than [`MAX_FILE_BYTES`], to show that a file grew.
+pub(super) fn read_limited(file: File) -> io::Result<Vec<u8>> {
+    let mut content = Vec::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut content)?;
+    Ok(content)
+}
+
+fn too_large(size: u64) -> Version {
+    Version::TooLarge {
+        size,
+        limit: MAX_FILE_BYTES,
+    }
+}
+
+fn content(bytes: Vec<u8>) -> Version {
+    let size = bytes.len() as u64;
+    if size > MAX_FILE_BYTES {
+        too_large(size)
+    } else if bytes.iter().take(BINARY_PROBE).any(|&byte| byte == 0) {
+        Version::Binary { size }
+    } else {
+        match String::from_utf8(bytes) {
+            Ok(text) => Version::Text(text),
+            Err(error) => Version::NotUtf8(error.into_bytes()),
+        }
+    }
+}
+
+/// The base's version, with the line endings the working folder would have.
+fn base_side(
+    git: &Git,
+    path: &RepoPath,
+    object: &Object,
+    working: &Working,
+) -> Result<Version, Error> {
+    if matches!(object.mode, SUBMODULE | SYMLINK) || matches!(working, Working::Index(_)) {
+        return stored(git, object);
+    }
+    let size = blob_size(git, &object.id)?;
+    if size > MAX_FILE_BYTES {
+        return Ok(too_large(size));
+    }
+    let raw = blob(git, &object.id)?;
+    // An unchanged file is the same on both sides, whatever the rules say.
+    if matches!(working, Working::File(bytes) if *bytes == raw) {
+        return Ok(content(raw));
+    }
+    let mut option = OsString::from("--path=");
+    option.push(OsStr::from_bytes(path.as_bytes()));
+    let args = [
+        OsStr::new("cat-file"),
+        OsStr::new("--filters"),
+        &option,
+        OsStr::new(&object.id),
+    ];
+    Ok(content(git.run(&args)?.stdout))
+}
+
+/// What git recorded, unconverted.
+fn stored(git: &Git, object: &Object) -> Result<Version, Error> {
+    if object.mode == SUBMODULE {
+        return Ok(Version::Submodule {
+            commit: Some(object.id.clone()),
+        });
+    }
+    let size = blob_size(git, &object.id)?;
+    if size > MAX_FILE_BYTES {
+        return Ok(too_large(size));
+    }
+    let bytes = blob(git, &object.id)?;
+    Ok(if object.mode == SYMLINK {
+        Version::Symlink { target: bytes }
+    } else {
+        content(bytes)
+    })
+}
+
+fn blob_size(git: &Git, id: &str) -> Result<u64, Error> {
+    let size = text(git.run(&["cat-file", "-s", id])?);
+    size.parse()
+        .map_err(|_| Error::Git(format!("no size for {id}")))
+}
+
+fn blob(git: &Git, id: &str) -> Result<Vec<u8>, Error> {
+    Ok(git.run(&["cat-file", "blob", id])?.stdout)
+}
