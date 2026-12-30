@@ -557,7 +557,9 @@ export function setUpPane(
     showChosen,
     outdated: (why) => {
       if (shown) mark(OUTDATED);
-      else if (errored) say(why, true);
+      else if (errored || message.textContent === READING_AGAIN) {
+        say(why, true);
+      }
     },
     change,
     cycleView: () => setView(nextView(settings.view)),

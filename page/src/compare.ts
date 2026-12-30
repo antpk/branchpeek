@@ -16,7 +16,11 @@ export type Picker = {
 export function setUpPicker(
   picker: Picker,
   chosen: () => void,
-): { update(facts: Facts): Comparison } {
+): {
+  /** Takes newly read facts. `draw` then puts them into words. */
+  update(facts: Facts): Comparison;
+  draw(): void;
+} {
   let facts: Facts | null = null;
   let comparison: Comparison | null = null;
   let listed = "";
@@ -90,8 +94,8 @@ export function setUpPicker(
       } else if (comparison.mode === "branch") {
         picker.target.value = comparison.target.ref;
       }
-      draw();
       return comparison;
     },
+    draw,
   };
 }

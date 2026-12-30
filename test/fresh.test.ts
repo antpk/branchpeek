@@ -190,3 +190,26 @@ test("answers that are not data become sentences", async (t) => {
   assert.equal((await twice).kind, "busy");
   assert.equal(asked, 2);
 });
+
+test("a load given up during the busy wait does not try again", async (t) => {
+  let asked = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    asked++;
+    return new Response('{"error":"busy","message":"Busy."}', { status: 503 });
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const given = new AbortController();
+  let done = false;
+  const asking = failure(getFacts(given.signal)).finally(() => {
+    done = true;
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  while (asked < 1) await settle();
+  given.abort();
+  while (!done) {
+    await settle();
+    t.mock.timers.tick(BUSY_WAIT);
+  }
+  assert.equal((await asking).kind, "aborted");
+  assert.equal(asked, 1);
+});

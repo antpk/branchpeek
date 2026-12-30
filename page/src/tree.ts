@@ -8,7 +8,12 @@ import type { Entry, List } from "./model.ts";
 import type { Chosen } from "./pane.ts";
 import { setText } from "./text.ts";
 import { addMarks } from "./tree-style.ts";
-import { buildTree, rowDecoration, type Tree } from "./view.ts";
+import {
+  buildTree,
+  compareTreePaths,
+  rowDecoration,
+  type Tree,
+} from "./view.ts";
 
 export type Shown = {
   /**
@@ -258,7 +263,9 @@ export function setUpTree(
     chooseMatch() {
       if (!tree || filter === "") return;
       const matches = new Set(tree.getSearchMatchingPaths());
-      const path = paths().find((p) => matches.has(p));
+      const [path] = paths()
+        .filter((p) => matches.has(p))
+        .sort(compareTreePaths);
       if (path !== undefined) {
         choose(path);
         select();
@@ -273,6 +280,7 @@ export function setUpTree(
       return true;
     },
     focus() {
+      if (container.hidden) return;
       const shadow = tree?.getFileTreeContainer()?.shadowRoot;
       shadow
         ?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { prepareFileTreeInput } from "@pierre/trees";
 import {
@@ -289,4 +290,21 @@ test("what is shown for a file", () => {
   );
   assert.match(message(missing, missing), /either side/);
   assert.equal(message(missing, text("")), "New empty file.");
+});
+
+test("the tree's style hides the part that a row marks as the old name", () => {
+  const moved = parseList({
+    snapshot: 1,
+    base: null,
+    files: [["d/new", "R", "d/old"]],
+  }).files[0];
+  assert.ok(moved);
+  const marked = rowDecoration(moved)?.parts?.find((part) => part.color);
+  const [marker] = marked?.color?.match(/--[a-z-]+/) ?? [];
+  assert.ok(marker, "no marker on the old name");
+  const style = readFileSync(
+    new URL("../page/src/tree-style.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(style.includes(`[style*="${marker}"]`), marker);
 });

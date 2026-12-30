@@ -56,11 +56,15 @@ async function load(signal: AbortSignal): Promise<void> {
   const slow = setTimeout(() => setText(loading, "Loading…"), QUIET);
   // Until the facts say otherwise, the question is the one already answered.
   let route = shownRoute;
+  // Names the branch of the new facts: only once what is under it does too.
+  let showWhere = () => {};
   try {
     const facts = await getFacts(signal);
     if (signal.aborted) return;
-    const seen = JSON.stringify(facts);
-    if (seen !== shownFacts) {
+    showWhere = () => {
+      picker.draw();
+      const seen = JSON.stringify(facts);
+      if (seen === shownFacts) return;
       shownFacts = seen;
       showHeader(
         element("repository"),
@@ -68,11 +72,12 @@ async function load(signal: AbortSignal): Promise<void> {
         element("folder"),
         facts,
       );
-    }
+    };
     const comparison = picker.update(facts);
     route = listRoute(comparison);
     const list = await getList(route, signal);
     if (signal.aborted) return;
+    showWhere();
     setText(problem, "");
     pane.compare(sideLabels(facts.head.kind, comparison));
     tree.load(list, route === shownRoute);
@@ -84,6 +89,7 @@ async function load(signal: AbortSignal): Promise<void> {
       setText(problem, `${message} What is shown may be out of date.`);
       pane.outdated(message);
     } else {
+      showWhere();
       setText(problem, "");
       shownRoute = null;
       tree.clear();
@@ -97,7 +103,8 @@ async function load(signal: AbortSignal): Promise<void> {
 
 const run = createRunner(load, () => performance.now());
 const reload = (reason: "auto" | "manual") => {
-  staleTries = 0;
+  // An automatic one may not even run, and must not renew the tries.
+  if (reason === "manual") staleTries = 0;
   run(reason);
 };
 
