@@ -1,11 +1,14 @@
 //! The one way this library runs git.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::Error;
 use super::scratch::Scratch;
@@ -34,6 +37,8 @@ pub(super) struct Git {
     filters: Vec<(OsString, &'static str)>,
     /// The folder whose `index` is used instead of the repository's.
     index: Option<Arc<Scratch>>,
+    /// When every process started from here has to be gone.
+    deadline: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -65,7 +70,19 @@ impl Git {
             dir: dir.into(),
             filters: Vec::new(),
             index: None,
+            deadline: None,
         }
+    }
+
+    /// Git for another folder, with the same deadline and nothing else.
+    pub fn at(&self, dir: impl Into<PathBuf>) -> Git {
+        let mut git = Git::new(dir);
+        git.deadline = self.deadline;
+        git
+    }
+
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
     }
 
     /// Runs git and returns its output, whatever the exit status.
@@ -117,32 +134,33 @@ impl Git {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        let mut child = command.spawn()?;
-        let pipe = child.stdin.take();
-        // Written from a thread: git may fill its output before it has read
-        // all of its input.
-        let (output, written) = std::thread::scope(|scope| {
-            let writer = stdin
-                .zip(pipe)
-                .map(|(bytes, mut pipe)| scope.spawn(move || pipe.write_all(bytes)));
-            let output = child.wait_with_output();
-            let written = writer.map(|thread| thread.join().expect("writing does not panic"));
-            (output, written)
-        });
-        let output = output?;
-        // Git may exit without reading everything; its status tells why.
-        if let Some(Err(error)) = written
-            && error.kind() != ErrorKind::BrokenPipe
-        {
-            return Err(error.into());
+        if let Some(deadline) = self.deadline {
+            if Instant::now() >= deadline {
+                return Err(Error::Timeout);
+            }
+            // Its own group, so that what git starts can be killed with it.
+            command.process_group(0);
         }
-        let Some(code) = output.status.code() else {
-            return Err(Error::Git(format!("stopped by {}", output.status)));
+
+        let mut child = command.spawn()?;
+        let output = communicate(&mut child, stdin.unwrap_or_default(), self.deadline);
+        if output.is_err() {
+            // The child is not reaped yet, so its id still names its group.
+            if self.deadline.is_some() {
+                // SAFETY: kill takes no pointers.
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let (status, stdout, stderr) = output?;
+        let Some(code) = status.code() else {
+            return Err(Error::Git(format!("stopped by {status}")));
         };
         Ok(Output {
             code,
-            stdout: output.stdout,
-            stderr: output.stderr,
+            stdout,
+            stderr,
         })
     }
 
@@ -198,6 +216,93 @@ impl Git {
     }
 }
 
+/// Feeds `input` to the child and collects its output until it exits, or
+/// fails with [`Error::Timeout`] at the deadline. All three pipes are served at
+/// once: git may fill its output before it has read all of its input. On an
+/// error the child is left running and unreaped.
+fn communicate(
+    child: &mut Child,
+    mut input: &[u8],
+    deadline: Option<Instant>,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Error> {
+    // Time left in milliseconds, rounded up; -1 is for ever.
+    let left = || match deadline {
+        None => Ok(-1),
+        Some(deadline) => match deadline.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Err(Error::Timeout),
+            time => Ok(i32::try_from(time.as_millis() + 1).unwrap_or(i32::MAX)),
+        },
+    };
+    let mut stdin = child.stdin.take();
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    while stdin.is_some() || stdout.is_some() || stderr.is_some() {
+        // A closed pipe is -1, which poll passes over.
+        let mut fds = [
+            (stdin.as_ref().map(AsRawFd::as_raw_fd), libc::POLLOUT),
+            (stdout.as_ref().map(AsRawFd::as_raw_fd), libc::POLLIN),
+            (stderr.as_ref().map(AsRawFd::as_raw_fd), libc::POLLIN),
+        ]
+        .map(|(fd, events)| libc::pollfd {
+            fd: fd.unwrap_or(-1),
+            events,
+            revents: 0,
+        });
+        // SAFETY: `fds` is a live array of the length given.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, left()?) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+            continue;
+        }
+        if let Some(pipe) = stdin.as_mut().filter(|_| fds[0].revents != 0) {
+            // A pipe that is ready takes this much without blocking.
+            match pipe.write(&input[..input.len().min(libc::PIPE_BUF)]) {
+                Ok(written) => input = &input[written..],
+                // Git may exit without reading everything; its status tells why.
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => input = &[],
+                Err(error) => return Err(error.into()),
+            }
+            if input.is_empty() {
+                stdin = None;
+            }
+        }
+        if fds[1].revents != 0 {
+            read_some(&mut stdout, &mut out)?;
+        }
+        if fds[2].revents != 0 {
+            read_some(&mut stderr, &mut err)?;
+        }
+    }
+    if deadline.is_none() {
+        return Ok((child.wait()?, out, err));
+    }
+    // The pipes are closed, so the exit is at most moments away.
+    let mut pause = Duration::from_micros(10);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, out, err));
+        }
+        left()?;
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(5));
+    }
+}
+
+/// One read of a pipe that is ready; closes it at its end.
+fn read_some(pipe: &mut Option<impl Read>, into: &mut Vec<u8>) -> io::Result<()> {
+    let mut buffer = [0; 64 * 1024];
+    if let Some(reader) = pipe {
+        match reader.read(&mut buffer)? {
+            0 => *pipe = None,
+            count => into.extend_from_slice(&buffer[..count]),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "../../tests/git/fixture.rs"]
 mod fixture;
@@ -251,6 +356,47 @@ mod tests {
                 .unwrap();
             assert_eq!(output.code, 0);
         }
+        assert!(!marker.exists());
+    }
+
+    /// An alias makes real git start a shell that starts a `sleep`: a hang two
+    /// processes deep, with more input waiting than a pipe holds.
+    #[test]
+    fn a_hung_git_is_killed_with_what_it_started() {
+        let fixture = fixture::Fixture::new();
+        let pid = fixture.path().join("pid");
+        let alias = format!("alias.hang=!sleep 60 & echo $! > '{}'; wait", pid.display());
+        let mut git = Git::new(fixture.path());
+        let started = Instant::now();
+        git.set_deadline(Some(started + Duration::from_secs(1)));
+        let input = vec![0; 1 << 20];
+        let result = git.output(&["-c", &alias, "hang"], Some(&input), &[]);
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        let sleeper: libc::pid_t = std::fs::read_to_string(&pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // It is not our child, so whoever adopted it reaps it in its own time.
+        let gone = (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            // SAFETY: signal 0 only asks whether the process is there.
+            unsafe { libc::kill(sleeper, 0) != 0 }
+        });
+        assert!(gone);
+    }
+
+    #[test]
+    fn nothing_starts_after_the_deadline() {
+        let fixture = fixture::Fixture::new();
+        let marker = fixture.path().join("marker");
+        let alias = format!("alias.mark=!touch '{}'", marker.display());
+        let mut git = Git::new(fixture.path());
+        git.set_deadline(Some(Instant::now()));
+        let result = git.output(&["-c", &alias, "mark"], None, &[]);
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
         assert!(!marker.exists());
     }
 }

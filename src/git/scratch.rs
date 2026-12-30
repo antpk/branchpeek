@@ -44,6 +44,16 @@ impl Drop for Scratch {
     }
 }
 
+/// Copies a regular file only: opening a pipe would wait for its writer, past
+/// any deadline.
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    if !fs::metadata(from)?.is_file() {
+        return Err(io::Error::other("the index is not a regular file"));
+    }
+    fs::copy(from, to)?;
+    Ok(())
+}
+
 impl Repository {
     /// `None` when temporary folders would be made inside the repository.
     pub(super) fn scratch(&self) -> Result<Option<Scratch>, Error> {
@@ -65,16 +75,22 @@ impl Repository {
         // With a separate git folder, that list names it in place of the main
         // worktree, so also ask from each folder above that has a `.git`.
         let common = self.common_dir()?.canonicalize()?;
-        let ours = temp
+        let mut ours = false;
+        for folder in temp
             .ancestors()
             .filter(|folder| folder.join(".git").exists())
-            .any(|folder| {
-                let args = ["rev-parse", "--git-common-dir"];
-                Git::new(folder).run(&args).is_ok_and(|output| {
+        {
+            let args = ["rev-parse", "--git-common-dir"];
+            match self.git.at(folder).run(&args) {
+                Ok(output) => {
                     let found = folder.join(path_from(output)).canonicalize();
-                    found.is_ok_and(|found| found == common)
-                })
-            });
+                    ours |= found.is_ok_and(|found| found == common);
+                }
+                // Unanswered is not "no".
+                Err(Error::Timeout) => return Err(Error::Timeout),
+                Err(_) => {}
+            }
+        }
         if other || ours {
             return Ok(None);
         }
@@ -103,16 +119,16 @@ impl Repository {
         };
         let format = self.git.run(&["rev-parse", "--show-object-format"])?;
         let format = format!("--object-format={}", text(format));
-        let throwaway = Git::new(&scratch.0);
+        let throwaway = self.git.at(&scratch.0);
         throwaway.run(&["init", "-q", "--bare", "--template=", &format])?;
         // Read before the copy: an older time only makes git look closer.
         let modified = fs::metadata(&index)?.modified()?;
         let copy = scratch.0.join("index");
-        fs::copy(index, &copy)?;
+        copy_file(&index, &copy)?;
         // Listed after the index is copied: git writes a shared index before
         // the index that names it.
         for name in self.shared_indexes()? {
-            fs::copy(self.git_dir.join(&name), scratch.0.join(&name))?;
+            copy_file(&self.git_dir.join(&name), &scratch.0.join(&name))?;
         }
         // Named, as `safe.bareRepository` may forbid finding it.
         throwaway.run(&["--git-dir=.", "update-index", "--no-split-index"])?;
