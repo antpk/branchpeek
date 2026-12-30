@@ -22,7 +22,10 @@ fn the_built_page_is_inside_the_program() {
 
 #[test]
 fn prints_its_version() {
-    let output = Command::new(BINARY).output().expect("run the program");
+    let output = Command::new(BINARY)
+        .arg("--version")
+        .output()
+        .expect("run the program");
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),

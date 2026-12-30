@@ -23,6 +23,7 @@
 //! Anything else gets `err` NUL message. A request that is too long or too slow
 //! gets no reply.
 
+pub mod client;
 pub mod entrance;
 pub mod http;
 mod pages;
