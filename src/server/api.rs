@@ -20,7 +20,7 @@ use super::Shared;
 use super::entrance::FolderId;
 use super::http::{Response, Status};
 use super::pages::Data;
-use super::state::{Identity, Opened};
+use super::state::{Identity, Marks, Opened};
 use crate::git::{
     Base, Comparison, Entry, Error, Facts, Head, Kind, Operation, Repository, State, Version,
     Versions, identify,
@@ -35,8 +35,10 @@ const GIT_TIME: Duration = Duration::from_secs(30);
 const WORKING: usize = 2;
 const WAITING: usize = 6;
 const WAIT_TIME: Duration = Duration::from_secs(10);
-/// The lists kept, and the most files in all of them but the newest.
-const SNAPSHOTS: usize = 4;
+/// The lists kept of one folder and comparison, those kept in all, and the
+/// most files in all of them but the newest.
+const SNAPSHOTS_ALIKE: usize = 2;
+const SNAPSHOTS: usize = 8;
 const SNAPSHOT_FILES: usize = 500_000;
 /// A working file changed this shortly before its list was begun may have
 /// changed while it was made. It covers file systems with coarse times.
@@ -245,6 +247,14 @@ struct Snapshots {
 impl Snapshots {
     fn keep(&mut self, snapshot: Snapshot) -> u64 {
         self.next += 1;
+        // Reloads of one page must not push out the lists of other pages.
+        let alike =
+            |s: &Snapshot| s.folder == snapshot.folder && s.comparison == snapshot.comparison;
+        if self.kept.iter().filter(|(_, s)| alike(s)).count() >= SNAPSHOTS_ALIKE
+            && let Some(oldest) = self.kept.iter().position(|(_, s)| alike(s))
+        {
+            self.kept.remove(oldest);
+        }
         self.kept.push_back((self.next, Arc::new(snapshot)));
         let files = |kept: &VecDeque<(u64, Arc<Snapshot>)>| -> usize {
             kept.iter().map(|(_, s)| s.files.len()).sum()
@@ -296,7 +306,7 @@ struct Found<'a> {
     repository: Repository,
     facts: Facts,
     /// The root and its `.git`, as they were before the work.
-    marks: (Identity, Identity),
+    marks: Marks,
 }
 
 impl<'a> Found<'a> {
@@ -311,8 +321,12 @@ impl<'a> Found<'a> {
         }
         let repository = Repository::open_until(&opened.path, deadline)?;
         let facts = repository.facts()?;
-        let marks = marks(&facts.root).ok_or(Failure::Folder)?;
-        if !shared.lock().folders.keep_root(id, &facts.root, marks.0) {
+        let marks = Marks::of(&facts.root).ok_or(Failure::Folder)?;
+        if !shared
+            .lock()
+            .folders
+            .keep_root(id, &facts.root, marks.clone())
+        {
             return Err(Failure::Folder);
         }
         Ok(Self {
@@ -326,14 +340,10 @@ impl<'a> Found<'a> {
     /// Checked after reading: git looks for the repository at every call, so
     /// had `.git` gone, a repository further up would have answered.
     fn still(&self) -> Result<(), Failure> {
-        let same = self.opened.unchanged() && marks(&self.facts.root) == Some(self.marks);
+        let same =
+            self.opened.unchanged() && Marks::of(&self.facts.root).as_ref() == Some(&self.marks);
         same.then_some(()).ok_or(Failure::Folder)
     }
-}
-
-fn marks(root: &Path) -> Option<(Identity, Identity)> {
-    let git = fs::symlink_metadata(root.join(".git")).ok()?;
-    Some((Identity::of_dir(root)?, Identity::of(&git)))
 }
 
 fn list(
@@ -522,6 +532,34 @@ impl std::fmt::Display for Text<'_> {
     }
 }
 
+/// A name as it is shown: what could disguise it, the control characters and
+/// those that turn the writing's direction, is written out as `\u{..}`, and a
+/// byte that is not UTF-8 as `\xNN`. Not for the contents of files.
+pub(super) fn visible(name: &[u8]) -> String {
+    let mut shown = String::new();
+    for chunk in name.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            let hidden = c.is_control()
+                || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}')
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if hidden {
+                let _ = write!(shown, "{}", c.escape_unicode());
+            } else {
+                shown.push(c);
+            }
+        }
+        for byte in chunk.invalid() {
+            let _ = write!(shown, "\\x{byte:02x}");
+        }
+    }
+    shown
+}
+
+/// A [`visible`] name as a JSON string.
+fn name_json(name: &[u8]) -> String {
+    Text(visible(name).as_bytes()).to_string()
+}
+
 fn optional(text: Option<&[u8]>) -> String {
     text.map_or_else(|| "null".to_owned(), |text| Text(text).to_string())
 }
@@ -534,7 +572,7 @@ fn hex_of(bytes: &[u8]) -> String {
 }
 
 fn facts_json(folder: &Path, facts: &Facts) -> String {
-    let path = |path: &Path| Text(path.as_os_str().as_bytes()).to_string();
+    let path = |path: &Path| name_json(path.as_os_str().as_bytes());
     let name = identify(&facts.root).map(|named| named.repository);
     let name = name.as_deref().or_else(|| facts.root.file_name());
     let name = name.map_or(&b""[..], OsStr::as_bytes);
@@ -557,7 +595,7 @@ fn facts_json(folder: &Path, facts: &Facts) -> String {
         .map(|branch| {
             format!(
                 "{{\"name\":{},\"ref\":\"{}\",\"remote\":{}}}",
-                Text(branch.name.as_bytes()),
+                name_json(branch.name.as_bytes()),
                 hex_of(branch.full_ref.as_bytes()),
                 branch.remote
             )
@@ -568,8 +606,9 @@ fn facts_json(folder: &Path, facts: &Facts) -> String {
          \"operation\":{},\"defaultTarget\":{},\"targets\":[{}]}}",
         path(folder),
         path(&facts.root),
-        Text(name),
-        Text(&head),
+        name_json(name),
+        // A detached head is a commit id, which this leaves as it is.
+        name_json(&head),
         optional(operation),
         optional(default.as_deref().map(str::as_bytes)),
         targets.join(",")
@@ -579,7 +618,7 @@ fn facts_json(folder: &Path, facts: &Facts) -> String {
 /// `"path"` for an unchanged plain file, else `["path","CODE"]`, with the old
 /// path after it for a moved one.
 fn entry_json(json: &mut String, entry: &Entry) {
-    let path = Text(entry.path.as_bytes());
+    let path = name_json(entry.path.as_bytes());
     let plain = entry.state == State::Unchanged
         && entry.kind == Kind::File
         && !entry.untracked
@@ -608,7 +647,7 @@ fn entry_json(json: &mut String, entry: &Entry) {
     }
     json.push('"');
     if let Some(old) = &entry.old_path {
-        let _ = write!(json, ",{}", Text(old.as_bytes()));
+        let _ = write!(json, ",{}", name_json(old.as_bytes()));
     }
     json.push(']');
 }
@@ -637,7 +676,8 @@ fn version_json(json: &mut String, version: &Version) {
             "{{\"type\":\"too_large\",\"size\":{size},\"limit\":{limit}}}"
         ),
         Version::Symlink { target } => {
-            write!(json, "{{\"type\":\"symlink\",\"target\":{}}}", Text(target))
+            let target = name_json(target);
+            write!(json, "{{\"type\":\"symlink\",\"target\":{target}}}")
         }
         Version::Submodule { commit: None } => write!(json, "{{\"type\":\"submodule\"}}"),
         Version::Submodule {
@@ -655,7 +695,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::git::RepoPath;
+    use crate::git::{Branch, RepoPath};
 
     #[test]
     fn strings_are_escaped() {
@@ -728,16 +768,201 @@ mod tests {
         let repository = Repository::open(&folder).unwrap();
         let base = repository.resolve(&Comparison::Uncommitted).unwrap();
         fs::remove_dir_all(&folder).unwrap();
-        let empty = || Snapshot {
-            folder: 1,
+        let empty = |folder| Snapshot {
+            folder,
             opened: None,
             comparison: Comparison::Uncommitted,
             base: base.clone(),
             files: Vec::new(),
         };
-        let numbers: Vec<u64> = (0..=SNAPSHOTS).map(|_| snapshots.keep(empty())).collect();
-        assert!(snapshots.get(numbers[0]).is_none());
-        assert!(snapshots.get(numbers[1]).is_some());
+        let kept = |snapshots: &Snapshots, number| snapshots.get(number).is_some();
+
+        // Of one folder and comparison, two.
+        let other = snapshots.keep(empty(0));
+        let same: Vec<u64> = (0..3).map(|_| snapshots.keep(empty(1))).collect();
+        assert!(!kept(&snapshots, same[0]));
+        assert!(kept(&snapshots, same[1]) && kept(&snapshots, same[2]));
+        assert!(kept(&snapshots, other));
+        // Another comparison of that folder has its own two.
+        let branch = snapshots.keep(Snapshot {
+            comparison: Comparison::Branch {
+                target: "refs/heads/main".into(),
+            },
+            ..empty(1)
+        });
+        assert!(kept(&snapshots, branch) && kept(&snapshots, same[1]));
+
+        // Eight in all: the oldest goes.
+        let more: Vec<u64> = (2..7).map(|folder| snapshots.keep(empty(folder))).collect();
+        assert!(!kept(&snapshots, other));
+        assert!(kept(&snapshots, same[1]) && kept(&snapshots, more[4]));
+        assert_eq!(snapshots.kept.len(), SNAPSHOTS);
+    }
+
+    #[test]
+    fn names_show_what_could_disguise_them_and_contents_do_not() {
+        assert_eq!(visible("a\u{202e}gpj.exe".as_bytes()), r"a\u{202e}gpj.exe");
+        for c in
+            "\0\n\u{1b}\u{7f}\u{85}\u{9f}\u{61c}\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}"
+                .chars()
+        {
+            let shown = visible(c.to_string().as_bytes());
+            assert_eq!(shown, format!("\\u{{{:x}}}", u32::from(c)));
+        }
+        let plain = "é 日 \u{200d}\u{2028}\u{2029}\u{202f}\u{2065}\u{206a}";
+        assert_eq!(visible(plain.as_bytes()), plain);
+        assert_eq!(visible(b"a\xff"), r"a\xff");
+
+        let odd = "a\u{202e}b";
+        let shown = r"a\\u{202e}b";
+        let mut json = String::new();
+        entry_json(
+            &mut json,
+            &Entry {
+                path: RepoPath::new(odd).unwrap(),
+                old_path: Some(RepoPath::new(odd).unwrap()),
+                state: State::Moved,
+                kind: Kind::File,
+                untracked: false,
+                conflicted: false,
+            },
+        );
+        assert_eq!(json, format!(r#"["{shown}","R","{shown}"]"#));
+        let version = |version| {
+            let mut json = String::new();
+            version_json(&mut json, &version);
+            json
+        };
+        assert_eq!(
+            version(Version::Symlink { target: odd.into() }),
+            format!(r#"{{"type":"symlink","target":"{shown}"}}"#)
+        );
+        assert_eq!(
+            version(Version::Text(odd.into())),
+            format!(r#"{{"type":"text","text":"{odd}"}}"#)
+        );
+
+        let branch = Branch {
+            name: odd.into(),
+            full_ref: odd.into(),
+            remote: false,
+        };
+        let facts = facts_json(
+            &Path::new("/made-up").join(odd),
+            &Facts {
+                root: Path::new("/made-up").join(odd),
+                head: Head::Branch(odd.into()),
+                operation: None,
+                default_target: None,
+                targets: vec![branch],
+            },
+        );
+        assert!(!facts.contains('\u{202e}'), "{facts}");
+        // The folder, the root, its name, the head and the target.
+        assert_eq!(facts.matches(shown).count(), 5, "{facts}");
+        let bytes = hex_of(odd.as_bytes());
+        assert!(facts.contains(&format!(r#""ref":"{bytes}""#)), "{facts}");
+    }
+
+    #[test]
+    fn large_files_and_submodules_are_told_as_such() {
+        let version = |version| {
+            let mut json = String::new();
+            version_json(&mut json, &version);
+            json
+        };
+        assert_eq!(
+            version(Version::TooLarge { size: 9, limit: 8 }),
+            r#"{"type":"too_large","size":9,"limit":8}"#
+        );
+        assert_eq!(
+            version(Version::Submodule { commit: None }),
+            r#"{"type":"submodule"}"#
+        );
+        assert_eq!(
+            version(Version::Submodule {
+                commit: Some("0a1b".into())
+            }),
+            r#"{"type":"submodule","commit":"0a1b"}"#
+        );
+    }
+
+    #[test]
+    fn every_head_and_operation_has_its_spelling() {
+        let facts = |head, operation| {
+            let root = Path::new("/made-up/sample").to_owned();
+            facts_json(
+                &root.clone(),
+                &Facts {
+                    root,
+                    head,
+                    operation,
+                    default_target: None,
+                    targets: Vec::new(),
+                },
+            )
+        };
+        for (head, kind, name) in [
+            (Head::Branch("main".into()), "branch", "main"),
+            (Head::Detached("0a1b".into()), "detached", "0a1b"),
+            (Head::Unborn("main".into()), "unborn", "main"),
+        ] {
+            let json = facts(head, None);
+            let expected = format!(r#""head":{{"kind":"{kind}","name":"{name}"}},"#);
+            assert!(json.contains(&expected), "{json}");
+            assert!(json.contains(r#""operation":null,"#), "{json}");
+        }
+        for (operation, name) in [
+            (Operation::Merge, "merge"),
+            (Operation::Rebase, "rebase"),
+            (Operation::CherryPick, "cherry-pick"),
+            (Operation::Revert, "revert"),
+        ] {
+            let json = facts(Head::Branch("main".into()), Some(operation));
+            let expected = format!(r#""operation":"{name}","#);
+            assert!(json.contains(&expected), "{json}");
+        }
+    }
+
+    #[test]
+    fn busy_timeout_and_failed_have_their_status_and_code() {
+        let told = |failure: Failure| {
+            let response = failure.response();
+            let body = String::from_utf8(response.body).unwrap();
+            let (code, _) = body.split_once(",\"message\":\"").unwrap();
+            (response.status, code.to_owned())
+        };
+        let (status, code) = told(Failure::Busy);
+        assert!(matches!(status, Status::Unavailable));
+        assert_eq!(code, r#"{"error":"busy""#);
+        let (status, code) = told(Error::Timeout.into());
+        assert!(matches!(status, Status::GatewayTimeout));
+        assert_eq!(code, r#"{"error":"timeout""#);
+        let (status, code) = told(Error::Git("made up".into()).into());
+        assert!(matches!(status, Status::InternalError));
+        assert_eq!(code, r#"{"error":"failed""#);
+    }
+
+    #[test]
+    fn with_two_working_and_six_waiting_the_next_is_refused_at_once() {
+        let gate = Gate::default();
+        let long = Duration::from_secs(20);
+        let working = [gate.enter(long).unwrap(), gate.enter(long).unwrap()];
+        std::thread::scope(|scope| {
+            let waiting: Vec<_> = (0..6)
+                .map(|_| scope.spawn(|| gate.enter(long).is_some()))
+                .collect();
+            let start = Instant::now();
+            while gate.counts.lock().unwrap().1 < 6 {
+                assert!(start.elapsed() < long);
+                std::thread::yield_now();
+            }
+            let start = Instant::now();
+            assert!(gate.enter(long).is_none());
+            assert!(start.elapsed() < Duration::from_secs(5));
+            drop(working);
+            assert!(waiting.into_iter().all(|turn| turn.join().unwrap()));
+        });
     }
 
     #[test]

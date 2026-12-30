@@ -193,6 +193,16 @@ impl Sandbox {
         servers[0]
     }
 
+    /// Opens this many tabs. The first is held before the others are sent, as
+    /// the server's threads may take up later ones in any order.
+    fn held(&self, count: usize, open: impl Fn() -> TcpStream) -> Vec<TcpStream> {
+        let mut tabs = vec![open()];
+        self.wait_for_waiting(1);
+        tabs.extend((1..count).map(|_| open()));
+        self.wait_for_waiting(count);
+        tabs
+    }
+
     /// Waits until this many tabs are held by the entrance.
     ///
     /// On Linux a connection's thread sleeps on a futex only once the entrance
@@ -976,17 +986,22 @@ fn a_linked_worktree_is_named_after_its_repository() {
     assert!(list.contains(&entry), "{list}");
 }
 
-/// The timing of a real server: settle 1 s, lookback 10 s, wait 2 s.
-fn real_timing() -> Sandbox {
-    Sandbox::with_timing(1000, 2000)
-}
+/// The settle time of most E tests: longer than a real server's, so that a
+/// busy machine can answer "at once" well within it.
+const SETTLE: Duration = Duration::from_secs(3);
 
 /// Well within the settle time: the answer did not sit it out.
-const AT_ONCE: Duration = Duration::from_millis(600);
+const AT_ONCE: Duration = Duration::from_secs(2);
+
+/// Settle [`SETTLE`], lookback 10 s, and a wait that no tab of these tests may
+/// sit out before its click arrives.
+fn slow_timing() -> Sandbox {
+    Sandbox::with_timing(3000, 10_000)
+}
 
 #[test]
 fn e1_a_waiting_tab_goes_at_once_on_the_click() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
     let waiting = tab(&sandbox.enter());
@@ -1000,7 +1015,7 @@ fn e1_a_waiting_tab_goes_at_once_on_the_click() {
 
 #[test]
 fn e2_a_tab_after_the_click_goes_at_once() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let x = sandbox.click(&sandbox.folder("x"));
     let enter = sandbox.enter();
 
@@ -1011,7 +1026,8 @@ fn e2_a_tab_after_the_click_goes_at_once() {
 
 #[test]
 fn e3_without_a_click_the_tab_gets_the_list_and_hears_a_late_one() {
-    let sandbox = real_timing();
+    // A short wait: this tab sits it out.
+    let sandbox = Sandbox::with_timing(3000, 2000);
     let folder = sandbox.folder("listed");
     let address = sandbox.open(&folder);
     let enter = sandbox.enter();
@@ -1020,7 +1036,7 @@ fn e3_without_a_click_the_tab_gets_the_list_and_hears_a_late_one() {
     let reply = enter.get();
     let taken = took("no click, to the list", start);
     assert!(taken >= Duration::from_millis(2000), "{taken:?}");
-    assert!(taken < Duration::from_millis(2800), "{taken:?}");
+    assert!(taken < Duration::from_millis(2000) + AT_ONCE, "{taken:?}");
     assert!(reply.listed().is_empty());
     assert!(reply.body.contains(&address.path));
     assert!(reply.body.contains(folder.to_str().unwrap()));
@@ -1035,7 +1051,7 @@ fn e3_without_a_click_the_tab_gets_the_list_and_hears_a_late_one() {
 
 #[test]
 fn e4_a_new_tab_follows_no_click_but_a_newer_one() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
     let x = sandbox.click(&first);
     let enter = sandbox.enter();
@@ -1049,7 +1065,7 @@ fn e4_a_new_tab_follows_no_click_but_a_newer_one() {
 
 #[test]
 fn e5_two_folders_in_quick_succession() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
 
     // Both clicks, then tabs: the list, with both on top, also for a later tab.
@@ -1081,12 +1097,11 @@ fn e5_two_folders_in_quick_succession() {
 
 #[test]
 fn e6_two_tabs_for_one_click_both_go_there() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
     let enter = sandbox.enter();
-    let tabs = [tab(&enter), tab(&enter)];
-    sandbox.wait_for_waiting(2);
+    let tabs = sandbox.held(2, || tab(&enter));
 
     let start = Instant::now();
     let x = sandbox.click(&folder);
@@ -1094,13 +1109,13 @@ fn e6_two_tabs_for_one_click_both_go_there() {
     assert!(took("two tabs one click, first", start) < AT_ONCE);
     went_to(&tabs[1], &x);
     let taken = took("two tabs one click, second", start);
-    assert!(taken >= Duration::from_millis(1000), "{taken:?}");
-    assert!(taken < Duration::from_millis(1800), "{taken:?}");
+    assert!(taken >= SETTLE, "{taken:?}");
+    assert!(taken < SETTLE + AT_ONCE, "{taken:?}");
 }
 
 #[test]
 fn e7_abandoned_and_closed_connections_never_bring_the_list() {
-    let sandbox = real_timing();
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
     let enter = sandbox.enter();
@@ -1115,7 +1130,7 @@ fn e7_abandoned_and_closed_connections_never_bring_the_list() {
     let x = sandbox.click(&folder);
     went_to(&live, &x);
     let taken = took("abandoned /enter, then the real tab", start);
-    assert!(taken < Duration::from_millis(1800), "{taken:?}");
+    assert!(taken < SETTLE + AT_ONCE, "{taken:?}");
     assert!(receive(&bare).is_some_and(|reply| reply.body.contains("/open.js")));
 
     // A closed one takes no click from the next.
@@ -1141,12 +1156,13 @@ fn e7_abandoned_and_closed_connections_never_bring_the_list() {
 
 #[test]
 fn e8_many_tabs_leave_room_and_other_pages_answering() {
-    let sandbox = Sandbox::with_timing(1000, 8000);
+    // A wait longer than the test's patience: only being pushed out can answer
+    // the oldest tab with the list.
+    let sandbox = Sandbox::with_timing(1000, 30_000);
     let folder = sandbox.folder("x");
     let address = sandbox.open(&folder);
     let enter = sandbox.enter();
-    let waiting: Vec<TcpStream> = (0..8).map(|_| tab(&enter)).collect();
-    sandbox.wait_for_waiting(8);
+    let waiting = sandbox.held(8, || tab(&enter));
     let start = Instant::now();
     assert_eq!(address.get().status, 200);
     assert!(start.elapsed() < Duration::from_secs(3));
@@ -1173,8 +1189,7 @@ fn e9_nine_listeners_drop_the_oldest() {
     sandbox.open(&folder);
     let enter = sandbox.enter();
     let list = enter.get();
-    let listeners: Vec<TcpStream> = (0..8).map(|_| listen(&enter, &list)).collect();
-    sandbox.wait_for_waiting(8);
+    let listeners = sandbox.held(8, || listen(&enter, &list));
     let ninth = listen(&enter, &list);
     let dropped = receive(&listeners[0]).expect("a response");
     assert_eq!(dropped.body, "{\"wait\":false}");
@@ -1615,6 +1630,56 @@ fn a_folder_that_is_not_what_was_opened_is_refused() {
     fs::rename(&parent, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &parent).unwrap();
     all_refused(&address, number);
+}
+
+#[test]
+fn a_git_that_leads_elsewhere_is_refused_and_ordinary_git_use_is_not() {
+    let sandbox = Sandbox::new();
+    let other = sandbox.folder("other");
+    fs::write(other.join("secret"), "outside\n").unwrap();
+    commit_all(&other);
+    let victim = sandbox.folder("victim");
+    fs::write(victim.join("a"), "one\n").unwrap();
+    commit_all(&victim);
+    let all_refused = |address: &Address| {
+        for name in ["facts", "list"] {
+            refused(address, name, 410, "folder");
+        }
+    };
+    let served = |address: &Address| {
+        address.facts();
+        list(address, "list");
+    };
+
+    let address = sandbox.open(&victim);
+    served(&address);
+    git(&victim, &["checkout", "-q", "-b", "next"]);
+    served(&address);
+    fs::write(victim.join("a"), "two\n").unwrap();
+    commit_all(&victim);
+    served(&address);
+    git(&victim, &["gc", "-q"]);
+    served(&address);
+    let from = other.to_str().unwrap();
+    git(&victim, &["fetch", "-q", from, "main"]);
+    served(&address);
+    git(&victim, &["checkout", "-q", "main"]);
+    served(&address);
+
+    // A `.git` file that names another repository takes the folder's place.
+    let dot_git = victim.join(".git");
+    let away = sandbox.root.join("away");
+    fs::rename(&dot_git, &away).unwrap();
+    let naming = |git_dir: &Path| format!("gitdir: {}\n", git_dir.display());
+    fs::write(&dot_git, naming(&other.join(".git"))).unwrap();
+    all_refused(&address);
+
+    // Opened again, then the same file is made to say something else.
+    fs::write(&dot_git, naming(&away)).unwrap();
+    let address = sandbox.open(&victim);
+    served(&address);
+    fs::write(&dot_git, naming(&other.join(".git"))).unwrap();
+    all_refused(&address);
 }
 
 #[test]

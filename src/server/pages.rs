@@ -3,7 +3,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::api::Text;
+use super::api::{Text, visible};
 use super::entrance::FolderId;
 use super::state::{Key, id_hex};
 use crate::git::{Named, identify};
@@ -128,7 +128,7 @@ fn entries(key: &Key, open: &[(FolderId, PathBuf)], clicked: &[FolderId]) -> Vec
         .map(|(path, id, clicked)| Entry {
             url: folder_address(key, id),
             named: identify(path),
-            path: shown(path),
+            path: visible(path.as_os_str().as_bytes()),
             clicked,
         })
         .collect()
@@ -161,8 +161,8 @@ pub fn list(key: &Key, open: &[(FolderId, PathBuf)]) -> String {
             let path = escape_html(&entry.path);
             let text = match entry.named {
                 Some(named) => {
-                    let repository = named.repository.to_string_lossy();
-                    let branch = named.branch.to_string_lossy();
+                    let repository = visible(named.repository.as_bytes());
+                    let branch = visible(named.branch.as_bytes());
                     format!(
                         "<span class=\"folder-name\">{}</span><span class=\"folder-path\">{path}</span>",
                         escape_html(&format!("{repository} \u{b7} {branch}"))
@@ -204,19 +204,14 @@ pub fn list_json(
             format!(
                 "{{\"url\":{},\"repository\":{},\"branch\":{},\"path\":{},\"clicked\":{}}}",
                 text(entry.url.as_bytes()),
-                text(repository.as_bytes()),
-                text(branch.as_bytes()),
+                text(visible(repository.as_bytes()).as_bytes()),
+                text(visible(branch.as_bytes()).as_bytes()),
                 text(entry.path.as_bytes()),
                 entry.clicked,
             )
         })
         .collect();
     format!("{{\"list\":[{}],\"since\":{since}}}", items.join(","))
-}
-
-/// A path as text; bytes that are not UTF-8 are replaced.
-fn shown(path: &Path) -> String {
-    String::from_utf8_lossy(path.as_os_str().as_bytes()).into_owned()
 }
 
 fn escape_html(text: &str) -> String {
@@ -295,6 +290,31 @@ mod tests {
         assert_eq!(parse_id(&id_hex(0xab)), Some(0xab));
         for text in ["ab", "", &id_hex(0xab).to_uppercase(), &"g".repeat(32)] {
             assert_eq!(parse_id(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn both_lists_show_what_could_disguise_a_name() {
+        let temp = Temp::new("disguise");
+        let key = &temp.1;
+        let folder = temp.0.join("a\u{202e}b");
+        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::write(folder.join(".git/HEAD"), "ref: refs/heads/c\u{2066}d\n").unwrap();
+        let mut folders = Folders::default();
+        let id = folders.open(&folder).unwrap();
+        let open = [(id, folder)];
+        let page = list(key, &open);
+        assert!(
+            page.contains("a\\u{202e}b \u{b7} c\\u{2066}d</span>"),
+            "{page}"
+        );
+        let json = list_json(key, &open, &[], 0);
+        assert!(
+            json.contains(r#""repository":"a\\u{202e}b","branch":"c\\u{2066}d""#),
+            "{json}"
+        );
+        for shown in [page, json] {
+            assert!(!shown.contains(['\u{202e}', '\u{2066}']), "{shown}");
         }
     }
 
