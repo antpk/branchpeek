@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -32,8 +32,8 @@ pub(super) struct Git {
     dir: PathBuf,
     /// Settings that switch off the filters found by [`Git::disable_filters`].
     filters: Vec<(OsString, &'static str)>,
-    /// A git folder to use instead, and the working folder that goes with it.
-    git_dir: Option<(Arc<Scratch>, PathBuf)>,
+    /// The folder whose `index` is used instead of the repository's.
+    index: Option<Arc<Scratch>>,
 }
 
 #[derive(Debug)]
@@ -64,7 +64,7 @@ impl Git {
         Git {
             dir: dir.into(),
             filters: Vec::new(),
-            git_dir: None,
+            index: None,
         }
     }
 
@@ -89,9 +89,8 @@ impl Git {
         }
         command.env_remove("SSH_ASKPASS");
         command.envs(ENV);
-        if let Some((git_dir, root)) = &self.git_dir {
-            command.env("GIT_DIR", &git_dir.0);
-            command.env("GIT_WORK_TREE", root);
+        if let Some(folder) = &self.index {
+            command.env("GIT_INDEX_FILE", folder.0.join("index"));
         }
         let config = CONFIG
             .iter()
@@ -157,9 +156,9 @@ impl Git {
         }
     }
 
-    /// Makes later calls use `git_dir` for the working folder `root`.
-    pub fn use_git_dir(&mut self, git_dir: Arc<Scratch>, root: &Path) {
-        self.git_dir = Some((git_dir, root.to_owned()));
+    /// Makes later calls use the `index` in `folder`.
+    pub fn use_index(&mut self, folder: Arc<Scratch>) {
+        self.index = Some(folder);
     }
 
     /// Finds every filter in any config and switches it off for later calls,

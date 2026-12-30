@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use branchpeek::git::{Comparison, Entry, Error, RepoPath, Repository, State, Version, Versions};
@@ -468,4 +469,107 @@ fn git_folder_in_the_working_folder_is_not_listed() {
     let entries = repository.files(&base).unwrap();
     let paths: Vec<&[u8]> = entries.iter().map(|e| e.path.as_bytes()).collect();
     assert_eq!(paths, [&b"deep/er/beside"[..], b"file"]);
+}
+
+/// Settings that depend on where the git folder is keep their meaning when the
+/// index is split.
+#[test]
+fn a_split_index_keeps_the_settings() {
+    let traps = Traps::new();
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    fixture.write(".gitattributes", "filtered filter=f\n");
+    fixture.commit("filtered", "one\n");
+    commit_all(root);
+    let ignore = traps.0.path().join("ignore");
+    fs::write(&ignore, "secret\n").unwrap();
+    traps.set(root, "core.splitIndex", "true");
+    run(root, &["update-index", "--split-index"]);
+    let evil = format!("[filter \"f\"]\n\tclean = \"{}\"\n", traps.command("clean"));
+    fixture.write(".git/evil.cfg", evil);
+    let good = format!("[core]\n\texcludesFile = {}\n", ignore.display());
+    fixture.write(".git/good.cfg", good);
+    traps.set(root, "includeIf.gitdir:**/branchpeek-*.path", "evil.cfg");
+    let here = format!("includeIf.gitdir:{}/.git.path", root.display());
+    traps.set(root, &here, "good.cfg");
+    fixture.write("secret", "hush\n");
+    fixture.write("filtered", "two\n");
+    set_time(&root.join("filtered"), long_ago());
+
+    let before = snapshot_of(&[root]);
+    let (entries, errors) = use_everything(root, "main");
+    assert_eq!(traps.sprung(), Vec::<String>::new());
+    assert_same(&before, &snapshot_of(&[root]));
+    assert!(errors.is_empty(), "{errors:?}");
+    let listed = |name: &[u8]| entries.iter().any(|e| e.path.as_bytes() == name);
+    assert!(listed(b"filtered"), "{entries:?}");
+    assert!(!listed(b"secret"), "{entries:?}");
+}
+
+#[test]
+fn targets_that_are_not_commit_names() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    fixture.commit("file", "one\n");
+    run(root, &["update-index", "--split-index"]);
+    let repository = Repository::open(root).unwrap();
+
+    let before = snapshot_of(&[root]);
+    for target in [":0:file", ":file", ":/change", "^main"] {
+        let comparison = Comparison::Branch {
+            target: target.into(),
+        };
+        let result = repository.resolve(&comparison);
+        assert!(
+            matches!(result, Err(Error::UnknownTarget)),
+            "{target}: {result:?}"
+        );
+    }
+    assert_same(&before, &snapshot_of(&[root]));
+}
+
+const LINKED: &str = "BRANCHPEEK_TEST_SAFETY_LINKED";
+
+/// Runs itself again in a child process whose temporary folder is inside the
+/// main worktree; setting variables in this process would need `unsafe`.
+#[test]
+fn no_temporary_folder_in_another_worktree() {
+    if let Some(linked) = std::env::var_os(LINKED) {
+        let (entries, errors) = use_everything(Path::new(&linked), "main");
+        assert!(errors.is_empty(), "{errors:?}");
+        // Without a temporary folder, an edited move is not paired.
+        assert!(
+            entries.iter().all(|e| e.state != State::Moved),
+            "{entries:?}"
+        );
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    fixture.commit("old", &lines("old"));
+    let temp = Temp::new();
+    let linked = temp.path().join("linked");
+    fixture.git(&[
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("-q"),
+        linked.as_os_str(),
+    ]);
+    fs::remove_file(linked.join("old")).unwrap();
+    fs::write(linked.join("new"), lines("old") + "more\n").unwrap();
+    let inside = root.join("tmp");
+    fs::create_dir(&inside).unwrap();
+
+    let before = snapshot_of(&[root, &linked]);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "safety::no_temporary_folder_in_another_worktree"])
+        .env(LINKED, &linked)
+        .env("TMPDIR", &inside)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("1 passed"), "{report}");
+    assert_same(&before, &snapshot_of(&[root, &linked]));
 }

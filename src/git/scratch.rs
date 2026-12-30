@@ -1,17 +1,18 @@
-//! Temporary folders, and the git folder made of one so that reading a split
+//! Temporary folders, and the index copy made in one so that reading a split
 //! index changes nothing.
 
-use std::fs;
+use std::ffi::OsStr;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::run::Git;
-use super::{Error, Repository, path_from};
+use super::{Error, Repository, path_from, text};
 
 const SHARED_INDEX: &[u8] = b"sharedindex.";
 
@@ -54,6 +55,17 @@ impl Repository {
                 return Ok(None);
             }
         }
+        let worktrees = self.git.run(&["worktree", "list", "--porcelain", "-z"])?;
+        let other = worktrees
+            .stdout
+            .split(|&byte| byte == 0)
+            .filter_map(|field| field.strip_prefix(b"worktree "))
+            // One that is gone holds nothing.
+            .filter_map(|path| Path::new(OsStr::from_bytes(path)).canonicalize().ok())
+            .any(|worktree| temp.starts_with(worktree));
+        if other {
+            return Ok(None);
+        }
         Ok(Some(Scratch::new(&temp)?))
     }
 
@@ -64,15 +76,18 @@ impl Repository {
     }
 
     /// Git sets the time of a shared index each time it reads one, whatever it
-    /// is told. So for a split index, `git` is given a git folder of its own:
-    /// links to all that is in the real one, but a copy of the shared index.
+    /// is told. So for a split index, `git` is given a whole copy of the
+    /// index, joined in a throwaway repository.
     pub(super) fn keep_shared_index(&self, git: &mut Git) -> Result<(), Error> {
-        let shared = |name: &[u8]| name.starts_with(SHARED_INDEX);
-        let mut names = Vec::new();
+        let index = self.git_dir.join("index");
+        let mut shared = Vec::new();
         for entry in fs::read_dir(&self.git_dir)? {
-            names.push(entry?.file_name());
+            let name = entry?.file_name();
+            if name.as_bytes().starts_with(SHARED_INDEX) {
+                shared.push(name);
+            }
         }
-        if !names.iter().any(|name| shared(name.as_bytes())) {
+        if shared.is_empty() {
             return Ok(());
         }
         let Some(scratch) = self.scratch()? else {
@@ -80,21 +95,24 @@ impl Repository {
                 "the temporary folder is inside the repository".into(),
             ));
         };
-        for name in names {
-            let from = self.git_dir.join(&name);
-            let to = scratch.0.join(&name);
-            // Git accepts no link for HEAD.
-            if name == "HEAD" || shared(name.as_bytes()) {
-                fs::copy(from, to)?;
-            } else if name == "commondir" {
-                // Its text may be relative to the folder it is in.
-                let common = self.common_dir()?.canonicalize()?;
-                fs::write(to, common.as_os_str().as_bytes())?;
-            } else {
-                symlink(from, to)?;
-            }
+        let format = self.git.run(&["rev-parse", "--show-object-format"])?;
+        let format = format!("--object-format={}", text(format));
+        let throwaway = Git::new(&scratch.0);
+        throwaway.run(&["init", "-q", "--bare", "--template=", &format])?;
+        // Read before the copy: an older time only makes git look closer.
+        let modified = fs::metadata(&index)?.modified()?;
+        let copy = scratch.0.join("index");
+        fs::copy(index, &copy)?;
+        for name in shared {
+            fs::copy(self.git_dir.join(&name), scratch.0.join(&name))?;
         }
-        git.use_git_dir(Arc::new(scratch), &self.root);
+        throwaway.run(&["update-index", "--no-split-index"])?;
+        // Git trusts a file's recorded state only if the index is newer.
+        File::options()
+            .write(true)
+            .open(&copy)?
+            .set_modified(modified)?;
+        git.use_index(Arc::new(scratch));
         Ok(())
     }
 }

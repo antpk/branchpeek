@@ -223,6 +223,10 @@ impl Repository {
             }
             Comparison::Branch { target } => target,
         };
+        // Not commit names, and `:` makes git read the index.
+        if matches!(target.as_bytes(), [b':' | b'^', ..]) {
+            return Err(Error::UnknownTarget);
+        }
         let mut name = target.clone();
         name.push("^{commit}");
         let args = [
