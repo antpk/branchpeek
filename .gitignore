@@ -1,0 +1,19 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+
+# Personal editor and agent settings
+.idea/
+.vscode/
+.pi/
+.claude/settings.local.json
+.claude/worktrees/
+AGENTS.local.md
+**/__pycache__/
+
+# Private notes, never pushed
+/docs/private/

@@ -1,0 +1,52 @@
+# Branchpeek plan
+
+A read-only page that shows what a branch changes: file tree on the left, side-by-side diff on the right.
+
+Status: agreed on 30 December 2026.
+
+## Decided
+
+- All files in the tree by default, with a "Changes only" switch.
+- New, modified, moved and deleted files are marked in the tree.
+- Three comparisons: Uncommitted, Branch → target (committed and uncommitted work), and PR.
+- Runs on the machine that holds the code. Opens from a T3 Code project action, or in a browser.
+- A desktop app comes last: a thin window around the same page.
+- Licence: MIT.
+- Uses the ready-made `@pierre/trees` and `@pierre/diffs` components (Apache 2.0).
+- Planning and reviews use the BMad Method.
+- Not included: comments, AI, committing, an inbox.
+
+## Rules for every part
+
+- It never changes the repository it shows.
+- It listens on this machine only (127.0.0.1), refuses requests from other sites, and only serves repositories it was asked to open.
+- Public repository: made-up sample code only. No real names of machines, addresses, home folders or private projects in code, tests, screenshots or commit messages.
+- One branch and one PR per part. The owner says yes to every merge.
+
+## Parts
+
+| # | Branch | What it does | Done when |
+|---|---|---|---|
+| 1 | `project-setup` | Project skeleton, checks on every PR, a scan for secrets and private details | Checks pass on an empty app, and a planted fake secret is caught |
+| 2 | `git-reader` | Reads the file list, changes and both versions of a file for Uncommitted and Branch → target | Tests cover new, modified, moved, deleted, untracked, binary and very large files |
+| 3 | `local-server` | The `branchpeek` command and the local page server, with the safety rules above | A second launch reuses the running server, two branches can be open at once without mixing, and requests from other sites are refused |
+| 4 | `tree-and-diff` | The page: tree, "Changes only" switch, side-by-side diff, comparison buttons | The owner can review a real branch with it |
+| 5 | `t3-button` | The T3 Code action, including when the code is on another machine | From a second machine, one click opens the right branch: never an error page, never the previous branch |
+| 6 | `pr-view` | Finds the branch's PR through `gh` and compares it with its target | A PR shows the same files as GitHub |
+| 7 | `desktop-app` | The same page in its own window, connecting over SSH when the code is elsewhere | It opens a branch from a second machine |
+
+Parts 2 and 3 can run side by side after part 1. Part 4 needs both.
+
+## Proven so far
+
+A throwaway test showed that a T3 Code action on one machine opens its page on another, inside T3 Code's own browser.
+
+It also showed two timing problems, because T3 Code opens the page as soon as the command starts:
+
+1. **First click: error page.** The server was not ready yet. A reload fixed it.
+2. **Second click: old information.** The page loaded before the running server was told about the new click, so it could show the wrong branch.
+
+Ideas to weigh up in part 3, not yet tested:
+
+- Keep the server running in the background, so the page is always there.
+- Let an open page update itself when a new click arrives, and show which repository and branch it is showing.
