@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { showFolder } from "../page/src/folder.ts";
 import { LANGUAGES, languageFor } from "../page/src/highlight.ts";
+import {
+  MIN_WIDTH,
+  maxWidth,
+  parseSettings,
+  startWidth,
+} from "../page/src/settings.ts";
 
 // Needs `npm run build:page` first.
 const dist = new URL("../page/dist/", import.meta.url);
@@ -56,34 +61,26 @@ test("a file gets a bundled language or plain text", () => {
   }
 });
 
-// Runs the folder's part of the page against a stand-in page and server.
-async function show(reply: Response) {
-  const heading = { textContent: "Branchpeek" };
-  const status = { textContent: "" };
-  const page = {
-    title: "Branchpeek",
-    querySelector: (selector: string) => (selector === "h1" ? heading : null),
-    getElementById: (id: string) => (id === "status" ? status : null),
-  };
-  const asked: string[] = [];
-  await showFolder(page, async (url) => {
-    asked.push(url);
-    return reply;
-  });
-  assert.deepEqual(asked, ["facts"]);
-  return { heading, status, page };
-}
-
-test("the page shows the folder and names it in the title", async () => {
-  const path = ["", "made-up", "sample-branch"].join("/");
-  const shown = await show(Response.json({ path }));
-  assert.equal(shown.heading.textContent, path);
-  assert.equal(shown.page.title, "sample-branch · Branchpeek");
+test("stored settings that are missing or garbage give the defaults", () => {
+  const defaults = { width: null, hidden: false, changesOnly: false };
+  for (const text of [null, "", "{", "null", "7", '"a"', "[]"]) {
+    assert.deepEqual(parseSettings(text), defaults, String(text));
+  }
+  assert.deepEqual(
+    parseSettings('{"width":"300","hidden":1,"changesOnly":"yes"}'),
+    defaults,
+  );
+  assert.deepEqual(
+    parseSettings('{"width":300,"hidden":true,"changesOnly":true}'),
+    { width: 300, hidden: true, changesOnly: true },
+  );
 });
 
-test("the page says when the folder is not open", async () => {
-  const shown = await show(new Response("", { status: 404 }));
-  assert.equal(shown.heading.textContent, "Branchpeek");
-  assert.match(shown.status.textContent, /not open/);
-  assert.equal(shown.page.title, "Branchpeek");
+test("the panel starts narrower in a narrow window, within its limits", () => {
+  assert.equal(startWidth(null, 1400), 320);
+  assert.equal(startWidth(null, 650), 230);
+  assert.equal(startWidth(500, 650), 260);
+  assert.equal(startWidth(500, 1400), 500);
+  assert.equal(startWidth(1, 1400), MIN_WIDTH);
+  assert.equal(startWidth(99999, 1400), maxWidth(1400));
 });

@@ -8,7 +8,36 @@
     <script type="module" src="/main.js"></script>
   </head>
   <body>
-    <h1>Branchpeek</h1>
-    <p id="status"></p>
+    <header>
+      <div class="where">
+        <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="true" title="Show or hide the file panel (b)">Files</button>
+        <h1 id="repository">Branchpeek</h1>
+        <span id="branch"></span>
+        <span id="folder" class="path"></span>
+      </div>
+      <div class="compare">
+        <fieldset aria-label="What to compare">
+          <button id="mode-uncommitted" type="button" aria-pressed="false" disabled>Uncommitted</button>
+          <button id="mode-branch" type="button" aria-pressed="false" disabled>Branch → target</button>
+        </fieldset>
+        <label class="target">Target <select id="target" disabled></select></label>
+        <p id="sentence"></p>
+        <p id="branch-reason" hidden></p>
+      </div>
+    </header>
+    <main id="main">
+      <nav id="panel" aria-label="Files">
+        <div class="tools">
+          <input id="filter" type="search" placeholder="Filter by name (/)" aria-label="Filter files by name" autocomplete="off" spellcheck="false" />
+          <label><input id="changes-only" type="checkbox" /> Changes only (c)</label>
+          <span id="count" role="status"></span>
+        </div>
+        <p id="tree-note" role="status">Loading…</p>
+        <div id="tree"></div>
+      </nav>
+      <!-- biome-ignore lint/a11y/useSemanticElements: a separator that resizes is not an hr -->
+      <div id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="panel" aria-label="Width of the file panel" aria-valuenow="320"></div>
+      <section id="pane" aria-label="Chosen file"></section>
+    </main>
   </body>
 </html>

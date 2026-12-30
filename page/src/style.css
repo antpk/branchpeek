@@ -1,13 +1,255 @@
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
+  font-size: 14px;
+  --line: light-dark(#d4d4d8, #38383d);
+  --soft: light-dark(#f4f4f5, #1d1d20);
+  --muted: light-dark(#55555c, #adadb4);
+  --accent: light-dark(#0560c4, #6cb4ff);
+  --conflict-color: light-dark(#a1147a, #ff7ad9);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
 }
 
 body {
-  margin: 1rem;
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+  color: CanvasText;
+}
+
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden beats any display */
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type="search"] {
+  background: Canvas;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.2rem 0.6rem;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+}
+
+header {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  padding: 0.5rem 0.75rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.where,
+.compare {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.compare {
+  flex-wrap: wrap;
+  row-gap: 0.3rem;
 }
 
 h1 {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+h1,
+#branch {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 35%;
+}
+
+#branch {
+  font-family: ui-monospace, monospace;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+}
+
+#branch:empty {
+  display: none;
+}
+
+.path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  color: var(--muted);
+}
+
+.path-head,
+.path-tail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.path-head {
+  flex: 0 100 auto;
+}
+
+.path-tail {
+  flex: 0 1 auto;
+}
+
+fieldset {
+  display: flex;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+fieldset button {
+  border-radius: 0;
+}
+
+fieldset button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+fieldset button:last-child {
+  border-radius: 0 4px 4px 0;
+  border-left: 0;
+}
+
+button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: Canvas;
+}
+
+.target select {
+  max-width: 16rem;
+}
+
+.compare p {
+  margin: 0;
+}
+
+#branch-reason {
+  color: var(--muted);
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--panel-width, 320px) 6px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tools {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+#filter {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#count {
+  color: var(--muted);
+}
+
+#tree-note {
+  margin: 0;
+  padding: 0.5rem;
+}
+
+#tree-note:empty {
+  padding: 0;
+}
+
+#tree {
+  flex: 1;
+  min-height: 0;
+}
+
+file-tree-container {
+  height: 100%;
+  --trees-bg-override: Canvas;
+  --trees-fg-override: light-dark(#27272a, #d4d4d8);
+  --trees-fg-muted-override: var(--muted);
+  --trees-accent-override: var(--accent);
+  --trees-padding-inline-override: 6px;
+  --trees-status-added-override: light-dark(#0a7a3b, #5ecc71);
+  --trees-status-modified-override: light-dark(#0560c4, #6cb4ff);
+  --trees-status-renamed-override: light-dark(#8a6100, #ffd452);
+  --trees-status-deleted-override: light-dark(#c01c28, #ff7b76);
+  --trees-status-untracked-override: light-dark(#7a3fc4, #c49bff);
+}
+
+#splitter {
+  cursor: col-resize;
+  touch-action: none;
+  border-left: 1px solid var(--line);
+  background: var(--soft);
+}
+
+#splitter:hover,
+#splitter:focus-visible {
+  background: var(--accent);
+}
+
+main.panel-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.panel-hidden #panel,
+.panel-hidden #splitter {
+  display: none;
+}
+
+#pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.75rem;
+}
+
+.chosen {
+  margin: 0;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
 }

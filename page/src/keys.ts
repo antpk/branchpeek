@@ -1,0 +1,36 @@
+// The page's keys. None of them act while something is being typed.
+
+export type Actions = {
+  togglePanel(): void;
+  toggleChangesOnly(): void;
+  focusFilter(): void;
+  /** Escape in the filter. */
+  leaveFilter(): void;
+};
+
+export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Inside the tree, the event's target is the tree's host.
+    const from = event.composedPath()[0];
+    const typing =
+      from instanceof HTMLSelectElement ||
+      from instanceof HTMLTextAreaElement ||
+      (from instanceof HTMLInputElement && from.type !== "checkbox");
+    if (typing) {
+      if (event.key === "Escape" && from === filter) {
+        event.preventDefault();
+        actions.leaveFilter();
+      }
+      return;
+    }
+    const action = {
+      b: actions.togglePanel,
+      c: actions.toggleChangesOnly,
+      "/": actions.focusFilter,
+    }[event.key];
+    if (!action) return;
+    event.preventDefault();
+    action();
+  });
+}
