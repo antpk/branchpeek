@@ -2,7 +2,7 @@
 
 See what a branch changes: the project's files on the left, a side-by-side diff on the right.
 
-**Status:** early. The command and its local server work; the page only names the folder it shows. See the [plan](docs/plan.md).
+**Status:** early. You can review a branch: the file tree and side-by-side diff work, for uncommitted work and for a branch against its target. Pull requests, a rendered view, the T3 Code button and a desktop app are still to come. There is no ready-built download yet: build it from source (see [Working on it](#working-on-it)). See the [plan](docs/plan.md).
 
 ## What it will do
 
@@ -40,6 +40,13 @@ You need Rust (the version in `rust-toolchain.toml`) and Node (the version in `.
 ```sh
 npm ci --ignore-scripts
 npm run check
+```
+
+To build the program itself:
+
+```sh
+npm run build:page
+cargo build --release --locked   # makes target/release/branchpeek
 ```
 
 `npm run check` runs everything CI runs. Its first step scans for secrets and private details; on first use it downloads [gitleaks](https://github.com/gitleaks/gitleaks). To run the same scan on everything you push, turn on the git hook once per clone:
