@@ -33,9 +33,13 @@ Status: agreed on 30 December 2026.
 | 2 | `git-reader` | Reads the file list, changes and both versions of a file for Uncommitted and Branch → target | Tests cover new, modified, moved, deleted, untracked, binary and very large files |
 | 3 | `local-server` | The `branchpeek` command and the local page server, with the safety rules above | A second launch reuses the running server, two branches can be open at once without mixing, and requests from other sites are refused |
 | 4 | `tree-and-diff` | The page: tree, "Changes only" switch, side-by-side diff, comparison buttons | The owner can review a real branch with it |
-| 5 | `t3-button` | The T3 Code action, including when the code is on another machine | From a second machine, one click opens the right branch: never an error page, never the previous branch |
-| 6 | `pr-view` | Finds the branch's PR through `gh` and compares it with its target | A PR shows the same files as GitHub |
-| 7 | `desktop-app` | The same page in its own window, connecting over SSH when the code is elsewhere | It opens a branch from a second machine |
+| 5 | `rendered-documents` | A Code / Rendered switch (Code is the default), old and new side by side, for Markdown (with project pictures and Mermaid diagrams), SVG and images, and CSV as a table | The owner can read a changed document, picture and table as they will look |
+| 6 | `rendered-pages` | The same switch for HTML, PDF and Jupyter notebooks. Scripts from the reviewed files never run, and nothing loads from the internet | Each shows old and new, and a test file with a script and an outside link runs and loads nothing |
+| 7 | `t3-button` | The T3 Code action, including when the code is on another machine | From a second machine, one click opens the right branch: never an error page, never the previous branch |
+| 8 | `pr-view` | Finds the branch's PR through `gh` and compares it with its target | A PR shows the same files as GitHub |
+| 9 | `desktop-app` | The same page in its own window, connecting over SSH when the code is elsewhere | It opens a branch from a second machine |
+
+Rendered view (parts 5 and 6) does not highlight changes for now.
 
 Parts 2 and 3 can run side by side after part 1. Part 4 needs both.
 
@@ -53,7 +57,7 @@ What part 3 built for them, tested with made-up clicks and not yet with T3 Code:
 ## Notes for later parts
 
 - Part 4: repository and branch go on the page and in the tab title, beside the folder. The page's content security policy may need widening for the tree and diff components.
-- Part 5: the action runs `branchpeek --click` and opens the address from `branchpeek url`, which is private and must not be committed.
-- Part 5: a first press with no server running still gets an error page; starting at login fixes it.
-- Part 5: T3 Code may stop a terminal's child processes when a thread settles, and the server's own session may not be enough to survive that. Starting at login avoids it.
-- Part 5: from reading T3 Code's source (not run): the desktop app reaches `127.0.0.1` on the code machine with the address unchanged, and opens a new tab on every run without retrying. The web app on a second machine may use the machine's network address instead, which the server refuses.
+- Part 7: the action runs `branchpeek --click` and opens the address from `branchpeek url`, which is private and must not be committed.
+- Part 7: a first press with no server running still gets an error page; starting at login fixes it.
+- Part 7: T3 Code may stop a terminal's child processes when a thread settles, and the server's own session may not be enough to survive that. Starting at login avoids it.
+- Part 7: from reading T3 Code's source (not run): the desktop app reaches `127.0.0.1` on the code machine with the address unchanged, and opens a new tab on every run without retrying. The web app on a second machine may use the machine's network address instead, which the server refuses.
