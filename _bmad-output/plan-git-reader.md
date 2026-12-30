@@ -3,7 +3,7 @@ title: 'Read-only git reader for Uncommitted and Branch to target'
 type: feature
 ticket: ''
 created: '2026-12-30'
-status: in-review
+status: done
 baseline_revision: '9406f8db17b0ab5fefc743433ae6ec80fa71535c'
 route: full
 route_source: pinned
@@ -87,6 +87,16 @@ context: []
 
 The plan was not approved separately: the part's brief asks for a report only when blocked or finished.
 
+Changed from the Design Notes during review: a split index is read through a joined copy (`scratch.rs`), because git sets the time of a shared index whenever it reads one.
+
+Cannot be avoided, or left as is:
+
+- Changes inside a submodule's working folder are not shown: looking would use the submodule's own settings.
+- With filters off, a touched but unchanged file under a filter such as Git LFS shows as modified.
+- Reading moves access times.
+- A process that swaps files for links or pipes during a listing can make a state wrong or stall the listing; content outside the repository is still not returned.
+- On a case-insensitive disk, a path removed from the index under one case could match an ignored file under another. Not tested.
+
 ## Plan Change Log
 
 ## Review Triage Log
@@ -125,6 +135,35 @@ Verdicts: 0 high, 1 medium, 6 low patched; the rest rejected. B = blind, E = edg
 | I5 split index looked for in the worktree's git folder | false | reject | Shared index files are per worktree; the worktree test covers it. |
 | I6, I7, I9 added limits and variants, ignored timing test, shared test fixture | false | reject | Describes the design; no bad outcome. |
 | I, default target order | false | reject | Matches the matrix: remote branch, then local, then none. |
+
+### Round 2 (a fresh Sonnet that did not build the code; all four methods, with probes)
+
+| Finding | Verdict | Route | Evidence or action |
+|---|---|---|---|
+| The temporary git folder for a split index changed which settings applied, and a filter ran | high | patch | Reproduced. Replaced by a joined copy of the index, passed as `GIT_INDEX_FILE`. |
+| The same folder lost includes and `gitdir:` settings, and ignored files were returned | high | patch | Reproduced. Same fix. |
+| A file removed from the index and then ignored was still read | high | patch | Reproduced. Its working side is now absent, so it lists as deleted. |
+| A rename/rename conflict path was missing from the list | medium | patch | Listed once, flagged. |
+| A staged mode change showed as unchanged with `core.filemode=false` | low | patch | Mode now from the index. |
+| A target starting with `:` read the index and moved the shared index's time | medium | patch | `:` and `^` are UnknownTarget without running git. |
+| The temporary folder could be inside another worktree | low | patch | Refused. |
+| The `core.filemode` rule and similarity limits were untested | low | patch | Tests added. |
+| An unchanged symlink shows as modified with `core.symlinks=false` | low | reject | A setting for file systems without links; the fix needs another path through list and read. |
+| A nested repository with a `.git` file gives an outside commit id | low | reject | As the symlinked `.git` case in round 1. |
+| The temporary folder's mode is not asserted | low | reject | One constant; a test would restate it. |
+| Removing one of the two no-fetch settings fails no test | false | reject | Each covers the other on purpose. |
+| `Entry` has no old mode or kind; no sign that move pairing was cut off; no timeout on git; no minimum git version | low | defer | Listed in deferred work. |
+
+### Round 3 (another fresh Sonnet, on the round 2 fixes only)
+
+| Finding | Verdict | Route | Evidence or action |
+|---|---|---|---|
+| With `safe.bareRepository=explicit`, a split index failed to read | medium | patch | The throwaway repository is named. |
+| With a separate git folder, the temporary folder could be inside the main worktree | low | patch | Each folder above with a `.git` is asked for its common folder. |
+| A shared index written during a listing could be missed | low | patch | The index is copied before the shared ones are listed. Expiry during the copy stays possible and gives an error. |
+| A left-over shared index with no index, or a read-only one, gave an error | low | patch | Both read normally. |
+
+The last fixes are small and each has a test that fails without it, so they had no further review.
 
 ## Verification
 
