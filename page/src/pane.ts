@@ -7,7 +7,7 @@ import {
   type CodeViewOptions,
   parseDiffFromFile,
 } from "@pierre/diffs";
-import { getVersions, sentenceFor } from "./api.ts";
+import { failureOf, getVersions } from "./api.ts";
 import {
   type Change,
   changeBlocks,
@@ -22,6 +22,7 @@ import {
 import { languageFor } from "./highlight.ts";
 import type { Entry } from "./model.ts";
 import { THEMES } from "./setup.ts";
+import { setText } from "./text.ts";
 import { describeFile, type FileView, stateWord } from "./view.ts";
 
 /** The file of `file/<snapshot>/<number>`, and its place among the changes. */
@@ -42,8 +43,16 @@ const COLOUR_LINES = 10_000;
 const COMPARE_TIME = 2000;
 
 export type Pane = {
-  /** Shows a file. May be called again for the same file with a newer list. */
-  showChosen(chosen: Chosen | null): Promise<void>;
+  /**
+   * Shows a file, or with none the sentence `empty`. May be called again for
+   * the same file with a newer list.
+   */
+  showChosen(chosen: Chosen | null, empty: string): Promise<void>;
+  /**
+   * The list could not be read again: what is shown may no longer be so, and an
+   * error shown in place of a file gives way to the newer one.
+   */
+  outdated(why: string): void;
   /** Goes to the next or previous change, going on to other files. */
   change(direction: Direction): void;
   cycleView(): void;
@@ -59,6 +68,14 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 const CONFLICT =
   "Conflicted: this merge is not resolved. The new side is the working file as it is now.";
 
+const OUTDATED = "This may be out of date.";
+const READING_AGAIN =
+  "The files changed since the list was read; reading again…";
+const KEEPS_CHANGING =
+  "The files keep changing, so this file cannot be shown as the list has it. Reload to try again.";
+/** An answer this fast shows no sign of loading, in milliseconds. */
+const QUIET = 300;
+
 const TOO_DIFFERENT =
   "The two versions differ too much to be compared line by line. This is the new one, as it is.";
 
@@ -70,7 +87,17 @@ function sameView(a: FileView, b: FileView): boolean {
 
 export function setUpPane(
   settings: { view: ViewChoice },
-  actions: { stepFile(direction: Direction): boolean; save(): void },
+  actions: {
+    stepFile(direction: Direction): boolean;
+    save(): void;
+    /** A file is of an older list. False when it was read again enough. */
+    stale(): boolean;
+    /** A file was read. */
+    read(): void;
+    /** A file shown before could not be read again. */
+    failed(message: string): void;
+    reload(): void;
+  },
 ): Pane {
   const pane = byId("pane");
   const head = byId("file-head");
@@ -81,6 +108,7 @@ export function setUpPane(
   const note = byId("file-note");
   const message = byId("file-message");
   const code = byId("code");
+  const again = byId("file-again");
   const whole = byId<HTMLButtonElement>("whole");
   const choice = byId<HTMLSelectElement>("view");
   const buttons = {
@@ -107,6 +135,11 @@ export function setUpPane(
   viewer.setup(code);
 
   let latest = 0;
+  let asking: AbortController | null = null;
+  // The notes of what is drawn, without what is said about its age.
+  let drawnNote = "";
+  // True while the message says why a file could not be read.
+  let errored = false;
   let loading = false;
   let shownPath: string | null = null;
   let shown: { view: FileView; conflicted: boolean } | null = null;
@@ -150,19 +183,20 @@ export function setUpPane(
     head.hidden = chosen === null;
     if (!chosen) return;
     const { entry } = chosen;
-    path.textContent = entry.path;
-    state.textContent = stateWord(entry);
+    setText(path, entry.path);
+    setText(state, stateWord(entry));
     state.dataset.state = entry.conflicted
       ? "conflicted"
       : entry.untracked
         ? "untracked"
         : entry.state;
-    from.textContent =
-      entry.oldPath === null ? "" : `moved from ${entry.oldPath}`;
-    position.textContent =
+    setText(from, entry.oldPath === null ? "" : `moved from ${entry.oldPath}`);
+    setText(
+      position,
       chosen.at < 0
         ? `${chosen.changed} changed`
-        : `${chosen.at + 1} of ${chosen.changed} changed`;
+        : `${chosen.at + 1} of ${chosen.changed} changed`,
+    );
     // Not `disabled`: a button that has the focus would lose it.
     buttons.previousFile.setAttribute(
       "aria-disabled",
@@ -179,12 +213,16 @@ export function setUpPane(
     shown = null;
     code.hidden = true;
     note.textContent = "";
+    drawnNote = "";
     showWholeButton(false);
   };
 
-  const say = (text: string) => {
-    message.textContent = text;
+  /** `retry` offers to read again, next to the sentence. */
+  const say = (text: string, retry = false) => {
+    errored = retry;
+    setText(message, text);
     message.hidden = text === "";
+    again.hidden = !retry;
   };
 
   const instance = () => viewer.getRenderedItems()[0]?.instance;
@@ -286,14 +324,22 @@ export function setUpPane(
       });
     }
     say("");
-    note.textContent = notes.join(" ");
+    drawnNote = notes.join(" ");
+    note.textContent = drawnNote;
     code.hidden = false;
     showWholeButton(made.type === "diff");
     viewer.setOptions(options());
     viewer.setItems([made]);
     viewer.render(true);
     if (again) {
-      code.scrollTop = scroll;
+      // Through the component: setting `scrollTop` leaves it drawing the top.
+      viewer.scrollTo({
+        type: "position",
+        position: scroll,
+        behavior: "instant",
+      });
+      viewer.render(true);
+      last = null;
     } else if (changes.length > 0) {
       goTo(landing === "last" ? changes.length - 1 : 0);
     } else {
@@ -301,14 +347,19 @@ export function setUpPane(
     }
   };
 
-  const showChosen = async (chosen: Chosen | null) => {
+  const mark = (text: string) => {
+    note.textContent = [text, drawnNote].filter((t) => t !== "").join(" ");
+  };
+
+  const showChosen = async (chosen: Chosen | null, empty: string) => {
     const asked = ++latest;
+    asking?.abort();
     header(chosen);
     if (!chosen) {
       shownPath = null;
       loading = false;
       clear();
-      say("No file chosen.");
+      say(empty);
       return;
     }
     const { entry } = chosen;
@@ -317,14 +368,24 @@ export function setUpPane(
       landing = nextLanding;
       expanded = false;
       clear();
-      say("Loading…");
+      say("");
     }
     nextLanding = "first";
     loading = true;
+    asking = new AbortController();
+    const slow = setTimeout(() => {
+      if (shown) mark("Reading the newest version…");
+      else say("Loading…");
+    }, QUIET);
     try {
-      const versions = await getVersions(chosen.snapshot, chosen.number);
+      const versions = await getVersions(
+        chosen.snapshot,
+        chosen.number,
+        asking.signal,
+      );
       if (asked !== latest) return;
       loading = false;
+      actions.read();
       const view = describeFile(entry, versions);
       // The same contents: leave the view, and its place, as they are.
       if (
@@ -332,14 +393,32 @@ export function setUpPane(
         shown.conflicted === entry.conflicted &&
         sameView(shown.view, view)
       ) {
+        mark("");
+        if (view.kind !== "message") say("");
         return;
       }
       draw(view, entry.conflicted, shown !== null);
     } catch (error) {
       if (asked !== latest) return;
       loading = false;
-      clear();
-      say(sentenceFor(error));
+      const failure = failureOf(error);
+      if (failure.kind === "stale") {
+        if (actions.stale()) {
+          if (shown) mark(READING_AGAIN);
+          else say(READING_AGAIN);
+          return;
+        }
+        clear();
+        say(KEEPS_CHANGING, true);
+      } else if (shown && failure.kind !== "repository") {
+        mark(OUTDATED);
+        actions.failed(failure.message);
+      } else {
+        clear();
+        say(failure.message, true);
+      }
+    } finally {
+      clearTimeout(slow);
     }
   };
 
@@ -368,6 +447,9 @@ export function setUpPane(
     redraw();
   };
 
+  again
+    .querySelector("button")
+    ?.addEventListener("click", () => actions.reload());
   buttons.previousFile.addEventListener("click", () => toFile(-1, "first"));
   buttons.nextFile.addEventListener("click", () => toFile(1, "first"));
   buttons.previousChange.addEventListener("click", () => change(-1));
@@ -376,6 +458,10 @@ export function setUpPane(
 
   return {
     showChosen,
+    outdated: (why) => {
+      if (shown) mark(OUTDATED);
+      else if (errored) say(why, true);
+    },
     change,
     cycleView: () => setView(nextView(settings.view)),
     toggleWhole,

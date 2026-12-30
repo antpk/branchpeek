@@ -161,6 +161,21 @@ function crateNotices(root: string): string[] {
     });
 }
 
+// The Rust standard library is linked into the program. It is offered under
+// either of two licences. The Apache one is read from a bundled package that
+// ships its full text, since a minimal toolchain may not carry it.
+function standardLibraryNotice(root: string): string {
+  const apache = readFileSync(
+    join(root, "node_modules/@pierre/diffs/LICENSE.md"),
+    "utf8",
+  );
+  return section("Rust standard library (MIT OR Apache-2.0)", [
+    "Copyright (c) The Rust Project Contributors",
+    MIT,
+    apache.slice(apache.indexOf("Apache License")),
+  ]);
+}
+
 // Each grammar file exports its own grammar last, after those it embeds.
 async function grammarName(file: string): Promise<string> {
   const module = (await import(pathToFileURL(file).href)) as {
@@ -189,5 +204,6 @@ export async function notices(root: string, inputs: string[]): Promise<string> {
     ...folders.map(packageNotice),
     grammarNotices(grammars, collected),
     ...crateNotices(root),
+    standardLibraryNotice(root),
   ].join("\n");
 }

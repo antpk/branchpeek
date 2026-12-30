@@ -14,6 +14,8 @@
         <h1 id="repository">Branchpeek</h1>
         <span id="branch"></span>
         <span id="folder" class="path"></span>
+        <span id="loading" role="status"></span>
+        <button id="reload" type="button" title="Read the repository again (r)">Reload</button>
         <button type="button" popovertarget="keys-help" title="List of keys (?)">Keys</button>
       </div>
       <div class="compare">
@@ -23,8 +25,9 @@
         </fieldset>
         <label class="target">Target <select id="target" disabled></select></label>
         <p id="sentence"></p>
-        <p id="branch-reason" hidden></p>
+        <p id="branch-reason" role="status" hidden></p>
       </div>
+      <p id="problem" role="status"></p>
     </header>
     <main id="main">
       <nav id="panel" aria-label="Files">
@@ -33,7 +36,7 @@
           <label><input id="changes-only" type="checkbox" /> Changes only (c)</label>
           <span id="count" role="status"></span>
         </div>
-        <p id="tree-note" role="status">Loading…</p>
+        <p id="tree-note" role="status"></p>
         <div id="tree"></div>
       </nav>
       <!-- biome-ignore lint/a11y/useSemanticElements: a separator that resizes is not an hr -->
@@ -64,7 +67,8 @@
           </div>
         </div>
         <p id="file-note" role="status"></p>
-        <p id="file-message" role="status">No file chosen.</p>
+        <p id="file-message" role="status"></p>
+        <p id="file-again" hidden><button type="button">Reload</button></p>
         <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
         <section id="code" aria-label="File contents" tabindex="0" hidden></section>
       </section>
@@ -76,6 +80,7 @@
         <dt>j / k</dt><dd>Next or previous changed file</dd>
         <dt>u</dt><dd>View: auto, side by side, one column</dd>
         <dt>e</dt><dd>Whole file, or changes with their surroundings</dd>
+        <dt>r</dt><dd>Read the repository again</dd>
         <dt>/</dt><dd>Filter files by name</dd>
         <dt>c</dt><dd>Changes only</dd>
         <dt>b</dt><dd>Show or hide the file panel</dd>

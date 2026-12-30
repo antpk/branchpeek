@@ -1,6 +1,7 @@
 // The page's keys. None of them act while something is being typed.
 
 export type Actions = {
+  reload(): void;
   togglePanel(): void;
   toggleChangesOnly(): void;
   focusFilter(): void;
@@ -30,6 +31,7 @@ export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
       return;
     }
     const action = {
+      r: actions.reload,
       b: actions.togglePanel,
       c: actions.toggleChangesOnly,
       "/": actions.focusFilter,

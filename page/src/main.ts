@@ -1,11 +1,16 @@
-import { getFacts, getList, sentenceFor } from "./api.ts";
+import { failureOf, getFacts, getList } from "./api.ts";
 import { setUpPicker } from "./compare.ts";
+import { createRunner, keepShown, STALE_TRIES } from "./fresh.ts";
 import { showHeader } from "./header.ts";
 import { setUpKeys } from "./keys.ts";
 import { type Pane, setUpPane } from "./pane.ts";
 import { loadSettings, saveSettings, setUpPanel } from "./panel.ts";
+import { setText } from "./text.ts";
 import { setUpTree } from "./tree.ts";
-import { type Comparison, listRoute } from "./view.ts";
+import { listRoute } from "./view.ts";
+
+/** An answer this fast shows no sign of loading, in milliseconds. */
+const QUIET = 400;
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -20,17 +25,95 @@ const panel = setUpPanel(
   element<HTMLButtonElement>("panel-toggle"),
   settings,
 );
-const note = element("tree-note");
 const tree = setUpTree(
   element("tree"),
   element("count"),
-  note,
+  element("tree-note"),
   settings.changesOnly,
-  (chosen) => void pane.showChosen(chosen),
+  (chosen, empty) => void pane.showChosen(chosen, empty),
 );
+const loading = element("loading");
+const problem = element("problem");
+
+/** The list the tree shows: the comparison it answers. */
+let shownRoute: string | null = null;
+let shownFacts = "";
+let staleTries = 0;
+
+const picker = setUpPicker(
+  {
+    uncommitted: element<HTMLButtonElement>("mode-uncommitted"),
+    branch: element<HTMLButtonElement>("mode-branch"),
+    target: element<HTMLSelectElement>("target"),
+    sentence: element("sentence"),
+    reason: element("branch-reason"),
+  },
+  () => run("replace"),
+);
+
+async function load(signal: AbortSignal): Promise<void> {
+  const slow = setTimeout(() => setText(loading, "Loading…"), QUIET);
+  // Until the facts say otherwise, the question is the one already answered.
+  let route = shownRoute;
+  try {
+    const facts = await getFacts(signal);
+    if (signal.aborted) return;
+    const seen = JSON.stringify(facts);
+    if (seen !== shownFacts) {
+      shownFacts = seen;
+      showHeader(
+        element("repository"),
+        element("branch"),
+        element("folder"),
+        facts,
+      );
+    }
+    route = listRoute(picker.update(facts));
+    const list = await getList(route, signal);
+    if (signal.aborted) return;
+    setText(problem, "");
+    tree.load(list, route === shownRoute);
+    shownRoute = route;
+  } catch (error) {
+    if (signal.aborted) return;
+    const { kind, message } = failureOf(error);
+    if (keepShown(kind, shownRoute !== null && route === shownRoute)) {
+      setText(problem, `${message} What is shown may be out of date.`);
+      pane.outdated(message);
+    } else {
+      setText(problem, "");
+      shownRoute = null;
+      tree.clear();
+      void pane.showChosen(null, message);
+    }
+  } finally {
+    clearTimeout(slow);
+    if (!signal.aborted) setText(loading, "");
+  }
+}
+
+const run = createRunner(load, () => performance.now());
+const reload = (reason: "auto" | "manual") => {
+  staleTries = 0;
+  run(reason);
+};
+
 const pane: Pane = setUpPane(settings, {
   stepFile: (direction) => tree.step(direction),
   save: () => saveSettings(settings),
+  stale: () => {
+    if (staleTries >= STALE_TRIES) return false;
+    staleTries++;
+    run("replace");
+    return true;
+  },
+  read: () => {
+    staleTries = 0;
+  },
+  failed: (message) => {
+    setText(problem, `${message} What is shown may be out of date.`);
+  },
+  reload: () => reload("manual"),
 });
 
 const changesOnly = element<HTMLInputElement>("changes-only");
@@ -53,6 +136,7 @@ filter.addEventListener("keydown", (event) => {
   event.preventDefault();
 });
 setUpKeys(filter, {
+  reload: () => reload("manual"),
   togglePanel: panel.toggle,
   toggleChangesOnly: () => setChangesOnly(!settings.changesOnly),
   focusFilter: () => {
@@ -72,44 +156,10 @@ setUpKeys(filter, {
   toggleHelp: () => element("keys-help").togglePopover(),
 });
 
-// Answers may arrive in another order than they were asked for.
-let latest = 0;
-async function load(comparison: Comparison): Promise<void> {
-  const asked = ++latest;
-  note.textContent = "Loading…";
-  element("panel").setAttribute("aria-busy", "true");
-  try {
-    const list = await getList(listRoute(comparison));
-    if (asked !== latest) return;
-    tree.load(list);
-  } catch (error) {
-    if (asked !== latest) return;
-    tree.clear();
-    note.textContent = sentenceFor(error);
-  }
-  element("panel").removeAttribute("aria-busy");
-}
+element("reload").addEventListener("click", () => reload("manual"));
+window.addEventListener("focus", () => reload("auto"));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") reload("auto");
+});
 
-void pane.showChosen(null);
-try {
-  const facts = await getFacts();
-  showHeader(
-    element("repository"),
-    element("branch"),
-    element("folder"),
-    facts,
-  );
-  setUpPicker(
-    {
-      uncommitted: element<HTMLButtonElement>("mode-uncommitted"),
-      branch: element<HTMLButtonElement>("mode-branch"),
-      target: element<HTMLSelectElement>("target"),
-      sentence: element("sentence"),
-      reason: element("branch-reason"),
-    },
-    facts,
-    (comparison) => void load(comparison),
-  );
-} catch (error) {
-  note.textContent = sentenceFor(error);
-}
+run("manual");

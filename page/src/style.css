@@ -156,8 +156,29 @@ button[aria-pressed="true"] {
   margin: 0;
 }
 
-#branch-reason {
+#branch-reason,
+#loading {
   color: var(--muted);
+}
+
+#loading {
+  white-space: nowrap;
+}
+
+#problem {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Kept in place while empty, so that a new sentence in it is read out. */
+#problem:empty {
+  position: absolute;
+}
+
+#file-again {
+  margin: 0;
+  padding: 0 0.75rem;
 }
 
 main {

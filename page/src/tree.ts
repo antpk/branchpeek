@@ -3,14 +3,19 @@
 
 import { FileTree } from "@pierre/trees";
 import { type Direction, stepPath } from "./changes.ts";
+import { emptySentence, findFile, openFolders, sameFiles } from "./fresh.ts";
 import type { Entry, List } from "./model.ts";
 import type { Chosen } from "./pane.ts";
+import { setText } from "./text.ts";
 import { addMarks } from "./tree-style.ts";
 import { buildTree, rowDecoration, type Tree } from "./view.ts";
 
 export type Shown = {
-  /** Shows a new list, keeping the chosen path if it is still there. */
-  load(list: List): void;
+  /**
+   * Shows a list. `again` says that it answers the same question as the one
+   * shown: then nothing moves, and a chosen file that is gone stays chosen.
+   */
+  load(list: List, again: boolean): void;
   clear(): void;
   setChangesOnly(on: boolean): void;
   setFilter(text: string): void;
@@ -26,12 +31,14 @@ export function setUpTree(
   count: HTMLElement,
   note: HTMLElement,
   changesOnly: boolean,
-  chose: (chosen: Chosen | null) => void,
+  chose: (chosen: Chosen | null, empty: string) => void,
 ): Shown {
   let tree: FileTree | null = null;
   let built: Tree | null = null;
   let list: List | null = null;
   let chosenPath: string | null = null;
+  // The chosen file by its repository path, which outlasts a list.
+  let wanted: { path: string; deleted: boolean } | null = null;
   let filter = "";
   // True while the page itself moves the selection about.
   let redrawing = false;
@@ -41,24 +48,33 @@ export function setUpTree(
     return number === undefined ? undefined : list?.files[number];
   };
 
-  const choose = (path: string | null) => {
+  const choose = (path: string | null, gone: string | null = null) => {
     chosenPath = path;
     const number = path === null ? undefined : built?.indexOf.get(path);
     const entry = number === undefined ? undefined : list?.files[number];
     if (number === undefined || !entry) {
-      chose(null);
+      chose(
+        null,
+        list && built
+          ? emptySentence(gone, list.files.length, built.changed.length)
+          : "",
+      );
       return;
     }
+    wanted = { path: entry.path, deleted: entry.state === "deleted" };
     const { changed, changedPaths } = built as Tree;
-    chose({
-      snapshot: (list as List).snapshot,
-      number,
-      entry,
-      at: changed.indexOf(number),
-      changed: changed.length,
-      previous: stepPath(changedPaths, path, -1) !== null,
-      next: stepPath(changedPaths, path, 1) !== null,
-    });
+    chose(
+      {
+        snapshot: (list as List).snapshot,
+        number,
+        entry,
+        at: changed.indexOf(number),
+        changed: changed.length,
+        previous: stepPath(changedPaths, path, -1) !== null,
+        next: stepPath(changedPaths, path, 1) !== null,
+      },
+      "",
+    );
   };
 
   const paths = () =>
@@ -77,33 +93,35 @@ export function setUpTree(
       shown = all.filter((path) => matches.has(path)).length;
       text = `${shown} of ${all.length} match`;
     }
-    count.textContent = text;
-    note.textContent =
+    setText(count, text);
+    setText(
+      note,
       shown > 0
         ? ""
         : filter !== ""
           ? "No file name matches."
           : changesOnly
             ? "Nothing changed."
-            : "There are no files.";
+            : "There are no files.",
+    );
     // The component shows every row when nothing matches.
     container.hidden = shown === 0;
   };
 
-  /** Selects the chosen row, and only that one. */
-  const select = () => {
+  /** Selects the chosen row, and only that one. `reveal` brings it in view. */
+  const select = (reveal = true) => {
     if (!tree || chosenPath === null) return;
     for (const path of tree.getSelectedPaths()) {
       if (path !== chosenPath) tree.getItem(path)?.deselect();
     }
     // Open the folders above it, so that the row is there to be seen.
     const names = chosenPath.split("/");
-    for (let i = 1; i < names.length; i++) {
+    for (let i = 1; reveal && i < names.length; i++) {
       const folder = tree.getItem(`${names.slice(0, i).join("/")}/`);
       if (folder && "expand" in folder) folder.expand();
     }
     tree.getItem(chosenPath)?.select();
-    tree.scrollToPath(chosenPath, { offset: "center" });
+    if (reveal) tree.scrollToPath(chosenPath, { offset: "center" });
   };
 
   const create = () => {
@@ -138,35 +156,65 @@ export function setUpTree(
     return made;
   };
 
-  const redraw = (expanded: readonly string[]) => {
+  const scroller = () =>
+    tree
+      ?.getFileTreeContainer()
+      ?.shadowRoot?.querySelector<HTMLElement>(
+        "[data-file-tree-virtualized-scroll]",
+      );
+
+  const redraw = (expanded: readonly string[], reveal = true) => {
     if (!tree) return;
     redrawing = true;
     tree.setSearch(null);
     tree.resetPaths(paths(), { initialExpandedPaths: expanded });
     tree.setSearch(filter || null);
-    select();
+    select(reveal);
     redrawing = false;
     summary();
   };
 
   return {
-    load(next) {
-      const before = chosenPath;
-      const open = tree?.getExpandedPaths() ?? [];
+    load(next, again) {
+      // Only the list's number is new: the tree is left alone.
+      const same = list !== null && sameFiles(list.files, next.files);
+      const previous = built?.expanded ?? [];
       list = next;
-      built = buildTree(next.files);
-      const first = built.changedPaths[0] ?? null;
+      if (!same) built = buildTree(next.files);
+      const made = built as Tree;
+      const found = wanted === null ? null : findFile(next.files, wanted);
+      const gone =
+        again && wanted !== null && found === null ? wanted.path : null;
       const path =
-        before !== null && built.indexOf.has(before) ? before : first;
+        found !== null
+          ? (made.paths[found] as string)
+          : gone !== null
+            ? chosenPath
+            : (made.changedPaths[0] ?? null);
       if (!tree) {
+        chosenPath = path;
         tree = create();
         tree.setSearch(filter || null);
-      } else {
-        tree.setGitStatus(built.gitStatus);
-        redraw([...new Set([...open, ...built.expanded])]);
+        select();
+      } else if (!same) {
+        const top = scroller()?.scrollTop ?? 0;
+        // A search opens folders of its own.
+        tree.setSearch(null);
+        const open = tree.getExpandedPaths();
+        tree.setGitStatus(made.gitStatus);
+        chosenPath = path;
+        redraw(
+          again
+            ? openFolders(open, previous, made.expanded)
+            : [...new Set([...open, ...made.expanded])],
+          !again,
+        );
+        const view = scroller();
+        if (again && view) view.scrollTop = top;
       }
-      choose(path);
-      select();
+      const moved = path !== chosenPath;
+      choose(path, gone);
+      if (moved) select();
       summary();
     },
     clear() {
@@ -175,8 +223,9 @@ export function setUpTree(
       tree = null;
       built = null;
       list = null;
+      chosenPath = null;
       count.textContent = "";
-      choose(null);
+      note.textContent = "";
     },
     setChangesOnly(on) {
       changesOnly = on;
