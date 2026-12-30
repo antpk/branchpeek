@@ -3,8 +3,8 @@ title: 'Part 3: the branchpeek command and local page server'
 type: feature
 ticket: ''
 created: '2026-12-30'
-status: draft
-baseline_revision: ''
+status: in-progress
+baseline_revision: 'af65e4c1aa631e5a945b14ff53e28eece278a006'
 route: full
 route_source: pinned
 risk: high
@@ -33,18 +33,23 @@ context: ['AGENTS.md', 'docs/plan.md']
 
 | ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----|----------|---------------|----------------------------|----------------|
-| E1 | Page before click | tab waiting, then click X | tab goes to X | — |
-| E2 | Click before page | click X, then tab | tab goes to X | — |
+| E1 | Page before click | one tab waiting, no unclaimed click, then click X | tab goes to X at once | — |
+| E2 | Click before page | click X, then tab | tab goes to X after 1.5 s | — |
 | E3 | No click | tab, nothing for the wait time | list of open folders | — |
 | E4 | Earlier folder open | X already claimed by a tab; new tab, then click Y | new tab goes to Y, never X | — |
 | E5 | Two clicks close, two folders | clicks X and Y, two tabs, any order overlapping | each tab lists, X and Y on top | — |
 | E6 | Two tabs, one click | click X, tabs A and B | both list | — |
 | E7 | Tab closed while waiting | closed tab, live tab, click X | live tab goes to X | closed tab dropped |
+| E8 | Many tabs waiting | 8 already waiting, one more | it gets the list at once; other pages still answer | — |
+| E9 | Two buttons within a fraction of a second | tab A waiting, click B before click A and tab B | tab A goes to B (known limit) | the page names its folder |
 | S1 | Second launch | server running | reused; same port | — |
 | S2 | Two launches at once | no server | one server, both succeed | loser exits quietly |
 | S3 | Other version or build running | folders open | old one stopped, new one started, folders reopened | message on stderr |
 | S4 | Port taken by another program | — | non-zero exit | message names the port and how to change it |
-| R1 | Foreign `Host`, cross-site `Sec-Fetch-Site`, foreign `Origin`, not GET | — | 403 or 405 | no content |
+| S5 | Server killed hard | stale socket and lock left | next start works | — |
+| R1 | Foreign or repeated `Host`, cross-site fetch or frame, foreign `Origin`, not GET, a body, bad line endings, too long, too slow | — | 400, 403, 405 or closed | no content |
+| R3 | Link from another page or app | top-level page visit with the right key | served | without the key: refused |
+| R4 | Two paths with one id | second one opened | refused with a clear message | first is never replaced |
 | R2 | Wrong or missing key, unknown folder id | — | 404; unknown id with right key says how to open it | — |
 
 </frozen-after-approval>
@@ -68,7 +73,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - [ ] `src/main.rs`, `src/lib.rs`, `tests/embedded_page.rs` -- commands
 - [ ] `page/src/main.ts` -- show the folder
 - [ ] `tests/server.rs` -- S1–S4, R1, R2, two folders, E1–E4 end to end; temp state folder, port 0, no process left
-- [ ] `README.md`, `AGENTS.md`, `docs/plan.md` -- only the lines this part makes wrong or proves
+- [ ] `README.md`, `AGENTS.md`, `docs/plan.md` -- only the lines this part makes wrong or proves; the entrance address is private, never committed, renewed by deleting `key` and restarting; the development settings; the notes for parts 4 and 5
 
 **Acceptance Criteria:**
 - WHEN two folders are open, each address shall serve only its own path.
@@ -79,24 +84,33 @@ context: ['AGENTS.md', 'docs/plan.md']
 
 **Commands.** `branchpeek [folder]` opens and prints the folder's address. `branchpeek --click [folder]` also counts as a click for the entrance; with no folder it uses `T3CODE_WORKTREE_PATH`, else `T3CODE_PROJECT_ROOT`, else the current folder (no shell syntax needed). `serve` (foreground; exit 3 if already running), `stop`, `status`, `url` (entrance address), `--version`. `--port` or `BRANCHPEEK_PORT`; default 7420; 0 picks a free one.
 
-**Addresses.** `/<key>/open` entrance, `/<key>/` list, `/<key>/f/<id>/` one folder, `/<key>/f/<id>/facts` its JSON `{"path":…}`; `/main.js` needs no key (public code). `<id>` is a 64-bit FNV-1a of the canonical path, so it survives restarts.
+**Addresses.** `/<key>/open` entrance, `/<key>/` list, `/<key>/f/<id>/` one folder, `/<key>/f/<id>/facts` its JSON `{"path":…}`; `/main.js` needs no key (public code). `<id>` is a 128-bit FNV-1a of the canonical path, so it survives restarts; a second path with a taken id is refused. The folder page shows the full path, and the tab title names the folder.
 
 **State** in `$BRANCHPEEK_STATE_DIR`, else `$XDG_STATE_HOME/branchpeek`, else `~/.local/state/branchpeek`: mode 0700, refused if it cannot be set; holds `key`, `server.lock`, `server.sock`, `server.log`. Not the runtime folder: a service and a terminal may see different ones.
 
-**Start.** The client tries the socket; if silent it spawns `serve` in a new session and retries until it answers or the child fails. The server holds `server.lock` (`File::try_lock`) for life, so only its holder touches the socket. It binds TCP before the socket, so an answering socket means the page is ready. Open folders are kept in memory only.
+**Start.** The client tries the socket; if silent it spawns `serve` in a new session and retries until it answers or the child fails. The server holds `server.lock` (`File::try_lock`) for life, so only its holder touches the socket. It binds TCP before the socket, so an answering socket means the page is ready. Open folders are kept in memory only. Whoever starts it, `serve` changes to `/` and removes every `GIT_*` variable; a started server has no terminal streams (errors go to `server.log`).
 
 **Versions.** The server reports version + size + modification time of its program. A different client lists its folders, sends `stop <that identity>` (ignored if it no longer matches, so a fresh server is not stopped), starts its own and reopens them.
 
 **Entrance.** The server holds the `/open` request itself (no script) and answers `303` to the folder, or an escaped HTML list. A click is unclaimed until a tab takes it. For a tab that arrived at `a`, candidates are unclaimed clicks at or after `a − 10 s`:
 - two or more folders among them: list now;
-- one folder: once nothing new has arrived for 1.5 s (click or tab) and waiting tabs do not outnumber candidate clicks, claim one and redirect;
-- at `a + 15 s`: list. Listing claims nothing.
+- the usual case, at once: this is the only waiting tab, and there is exactly one unclaimed candidate click, which arrived after the tab: claim it and redirect. No short settle: a tab opens at the press and its command comes later, so two quick presses already mean two waiting tabs;
+- otherwise, one folder: once nothing new has arrived for 1.5 s (click or tab) and waiting tabs do not outnumber candidate clicks, claim one and redirect;
+- at `a + 15 s`: list. A list claims nothing, but the clicks that tab could have taken can no longer be taken by any tab (they still show on top), so a tab left alone never gets its neighbour's click.
 
-The redirect puts the folder's address in the tab, so a reload stays on it. Times are overridable for tests. Cost: every click waits about 1.5 s. **Limit that remains:** if a click's tab never loads and, within 10 s, another tab arrives whose own click is more than 1.5 s behind it, that tab gets the earlier folder (the page shows its path). Tabs carry nothing that ties them to a command, so this cannot be closed, only narrowed. A first click with no server still gets T3 Code's error page; part 5's start at login fixes it.
+The redirect puts the folder's address in the tab, so a reload stays on it. At most 8 tabs wait; a further one gets the list at once. Times are overridable for tests. **Limits that remain:** (1) two buttons pressed within a fraction of a second, where the second command beats both the first command and the second tab: the first tab gets the second folder. (2) if a click's tab never loads and, within 10 s, another tab arrives whose own click is more than 1.5 s behind it, that tab gets the earlier folder (the page shows its path). Tabs carry nothing that ties them to a command, so this cannot be closed, only narrowed. A first click with no server still gets T3 Code's error page; part 5's start at login fixes it.
 
-**Safety.** `Host` must name `127.0.0.1`, `localhost` or `[::1]`, any port (forwarding may change it); this stops DNS rebinding. `Sec-Fetch-Site`, if sent, must be `none` or `same-origin`; `Origin`, if sent, must match `Host`. Headers: CSP `default-src 'none'; script-src, style-src, connect-src, img-src 'self'; base-uri, form-action, frame-ancestors 'none'`, `nosniff`, `no-store`, `no-referrer`, `X-Frame-Options: DENY`, same-origin resource and opener policies. Part 4 may need to widen the CSP.
+**Safety.** `Host` must name `127.0.0.1`, `localhost` or `[::1]`, any port (forwarding may change it); this stops DNS rebinding. `Sec-Fetch-Site`, if sent, must be `none` or `same-origin`; `cross-site` and `same-site` are allowed only for a top-level visit (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`) to an address with the right key, so links in other apps work and frames and fetches do not. `Origin`, if sent, must match `Host`. Headers: CSP `default-src 'none'; script-src, style-src, connect-src, img-src 'self'; base-uri, form-action, frame-ancestors 'none'`, `nosniff`, `no-store`, `no-referrer`, `X-Frame-Options: DENY`, same-origin resource and opener policies. Part 4 may need to widen the CSP.
 
-**Other users of the machine** can reach the port, so every private address carries a 128-bit random key (mode 0600, stable until the file is deleted). A key in the path, not a cookie: cookies are sent to every port on 127.0.0.1. Protected: folder paths and, later, file content; opening folders (socket in the 0700 folder). Not protected: against root or anything running as the same user; the key in browser history, T3 Code's action settings and screenshots; another user who takes the port first and imitates the page to collect the key; another user using up connections (capped at 32).
+**Other users of the machine** can reach the port, so every private address carries a 128-bit random key (mode 0600, stable until the file is deleted). A key in the path, not a cookie: cookies are sent to every port on 127.0.0.1. Protected: folder paths and, later, file content; opening folders (socket in the 0700 folder). Not protected: against root or anything running as the same user; the key in browser history, T3 Code's action settings and screenshots; another user who takes the port first and imitates the page to collect the key; another user using up connections (capped at 32, each request dropped after a few seconds).
+
+**Request limits.** Request line and each header line at most 8 KiB in total for the whole head, at most 64 headers, one deadline for the whole request (not per read), lines end in CRLF only, one `Host`, no `Content-Length` or `Transfer-Encoding`, no bytes after the head.
+
+**Development.** Use a separate `BRANCHPEEK_STATE_DIR` and `BRANCHPEEK_PORT`, or a development build keeps replacing the installed one. Tests always set both, with a temporary `HOME`.
+
+**For part 5.** T3 Code may stop a terminal's child processes when a thread settles, and a new session may not be enough; starting at login avoids it. **For part 4.** Repository and branch go on the page and in the tab title, beside the folder.
+
+**Code layout** (`src/server/`): `entrance.rs` pure, `http.rs` request reading, checks and response writing, `state.rs` state folder, key, lock, identity, ids, open folders, `mod.rs` the running server and control protocol, `client.rs` the command's side. Control messages are NUL-separated, one request per connection, ended by shutting down the write side: `hello` (reply: identity, port, key), `open <path>` and `click <path>` (reply: `ok` + URL, or `err` + message), `list`, `stop <identity or empty>`.
 
 **HTTP library: none.** Only GET, no bodies, one request per connection: about a hundred lines on `std`, against four crates for `tiny_http`. The only new dependency is `libc`. No `serde`: the control messages are NUL-separated and the only JSON is one string.
 
@@ -105,6 +119,8 @@ The redirect puts the folder's address in the tab, so a reload stays on it. Time
 ## Implementation Notes
 
 ## Plan Change Log
+
+- Hub approval of af65e4c, with changes (also in the frozen section): immediate redirect in the usual case; cross-site top-level visits with the key; refuse id collisions; `serve` independent of its starter; hard-kill, request-limit and tab-cap requirements; development settings; notes for parts 4 and 5.
 
 ## Review Triage Log
 
