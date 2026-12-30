@@ -55,14 +55,14 @@ context: ['docs/plan.md', '_bmad-output/deferred-work.md']
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] S1 `src/git/{run,mod}.rs` -- a deadline on a `Repository`: every git process group is killed when it passes; distinct timeout error.
-- [ ] P1 `package.json`, `scripts/build-page.ts`, `src/lib.rs`, `src/server/{http,pages,mod}.rs`, `src/main.rs`, `AGENTS.md` -- esbuild bundle of page with the components, stubbed to chosen grammars and two themes; CSS route; CSP `style-src-attr 'unsafe-inline'`; generated third-party notices embedded, `branchpeek licenses`.
-- [ ] S2 `src/server/{api,mod,pages,state,http}.rs` -- facts, list and file routes; folder and repository identity check; 30 s deadline per request; at most 2 git requests at once.
-- [ ] P2 `page/src/model.ts` + tests -- parse the data, tree paths (collisions), default comparison, sentences, change order.
-- [ ] P3 `page/src/*` -- tree side: header, comparison picker, tree, marks, switch, filter, resize/hide.
-- [ ] P4 `page/src/*` -- diff side: split/unified, full file, sentences, next/previous change and file, keys.
-- [ ] P5 `page/src/*` -- fresh data (button, focus, stale), states and errors.
-- [ ] Made-up repository, screenshots, measurements.
+- [x] S1 `src/git/{run,mod}.rs` -- a deadline on a `Repository`: every git process group is killed when it passes; distinct timeout error.
+- [x] P1 `package.json`, `scripts/build-page.ts`, `src/lib.rs`, `src/server/{http,pages,mod}.rs`, `src/main.rs`, `AGENTS.md` -- esbuild bundle of page with the components, stubbed to chosen grammars and two themes; CSS route; CSP `style-src-attr 'unsafe-inline'`; generated third-party notices embedded, `branchpeek licenses`.
+- [x] S2 `src/server/{api,mod,pages,state,http}.rs` -- facts, list and file routes; folder and repository identity check; 30 s deadline per request; at most 2 git requests at once.
+- [x] P2 `page/src/model.ts` + tests -- parse the data, tree paths (collisions), default comparison, sentences, change order.
+- [x] P3 `page/src/*` -- tree side: header, comparison picker, tree, marks, switch, filter, resize/hide.
+- [x] P4 `page/src/*` -- diff side: split/unified, full file, sentences, next/previous change and file, keys.
+- [x] P5 `page/src/*` -- fresh data (button, focus, stale), states and errors.
+- [x] Made-up repository, screenshots, measurements.
 
 **Acceptance Criteria:**
 - WHEN a folder is opened, the system shall list every non-ignored file and show the chosen file's two versions.
@@ -73,7 +73,12 @@ context: ['docs/plan.md', '_bmad-output/deferred-work.md']
 
 ## Implementation Notes
 
-The hub's brief stands for plan approval: it asks for a working version and screenshots before the user sees the plan.
+The hub's brief stands for plan approval: it asks for a working version and screenshots before the user sees the plan. Sonnet subagents built one task at a time.
+
+- One dependency of the diff component (`@pierre/patches`, WebAssembly) is replaced by `diff`, which has the same API.
+- The component's blocked `<style>` elements carried the theme colours, so `style.css` supplies them as variables.
+- Added beyond the plan: a "Whole file" button (`e`), since the component's expand controls cannot be reached by keyboard.
+- Measured with 50,000 files: list 1.0 to 1.3 MB and about 0.2 s; tree shown in 0.9 s; scrolling at 60 frames a second.
 
 ## Plan Change Log
 

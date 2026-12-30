@@ -140,10 +140,11 @@ export function rowDecoration(
     title.push("Conflicted");
   }
   if (entry.oldPath !== null) {
-    const old = entry.oldPath.split("/").at(-1) as string;
-    // Moved under the same name: only the whole path says from where.
+    const parts = entry.oldPath.split("/");
+    const old = parts.at(-1) as string;
+    // Moved under the same name: the folder it left says more, and is short.
     const same = old === entry.path.split("/").at(-1);
-    text.push(`← ${same ? entry.oldPath : old}`);
+    text.push(`← ${same ? `${parts.at(-2) ?? "top"}/` : old}`);
     title.push(`Moved from ${entry.oldPath}`);
   }
   return text.length === 0

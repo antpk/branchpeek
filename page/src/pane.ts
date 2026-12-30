@@ -124,6 +124,8 @@ export function setUpPane(
     theme: THEMES,
     disableFileHeader: true,
     diffStyle: style,
+    // One column means little room: wrap long lines rather than cut them off.
+    overflow: style === "unified" ? "wrap" : "scroll",
     // Changed lines carry + and -, not only a colour.
     diffIndicators: "classic",
     expandUnchanged: expanded,

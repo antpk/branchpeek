@@ -173,7 +173,7 @@ test("row decorations and state words", () => {
     text: "conflict · ← old",
     title: "Conflicted. Moved from d/old",
   });
-  assert.equal(rowDecoration(entry(["b/n", "R", "a/n"]))?.text, "← a/n");
+  assert.equal(rowDecoration(entry(["b/n", "R", "a/n"]))?.text, "← a/");
   assert.equal(stateWord(entry(["a", "Nu"])), "New, untracked");
   assert.equal(stateWord(entry(["a", "Mc"])), "Conflicted");
   assert.equal(stateWord(entry("a")), "Unchanged");
