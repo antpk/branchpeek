@@ -287,6 +287,83 @@ test("gitleaks skips nothing by name, content or settings", async () => {
   );
 });
 
+test("a linked worktree uses the main checkout's word list", async () => {
+  const root = repository();
+  const word = `codename${random(8)}`;
+  write(root, ".gitignore", "/docs/private/\n");
+  commit(root);
+  write(root, "docs/private/words.txt", `${word}\n`);
+  const linked = join(mkdtempSync(join(scratch, "linked-")), "tree");
+  git(root, "worktree", "add", "-b", "linked", linked);
+  write(linked, "plan.txt", word);
+  await expectFindings(linked, ["private-word  plan.txt:1"], [word]);
+  const { output } = await scan(linked);
+  const head = git(linked, "rev-parse", "--short=12", "HEAD");
+  assert.ok(output.at(-1)?.includes(`at ${head}, 1 personal words`));
+});
+
+test("UTF-16 text, in a file and in history", async () => {
+  const root = repository();
+  const old = token();
+  const current = token();
+  const utf16 = (secret: string) =>
+    Buffer.from(`\ufefffirst\ntoken = ${secret}\n`, "utf16le");
+  writeFileSync(join(root, "old.txt"), utf16(old));
+  const id = commit(root);
+  rmSync(join(root, "old.txt"));
+  commit(root);
+  writeFileSync(join(root, "current.txt"), utf16(current));
+  await expectFindings(
+    root,
+    ["github-pat  current.txt:2", `github-pat  commit ${id} old.txt:2`],
+    [old, current],
+  );
+});
+
+test("a file marked as not to be diffed, in history", async () => {
+  const root = repository();
+  const secret = token();
+  write(root, ".gitattributes", "hidden.txt -diff\n");
+  write(root, "hidden.txt", secret);
+  const id = commit(root);
+  rmSync(join(root, "hidden.txt"));
+  commit(root);
+  await expectFindings(
+    root,
+    [`github-pat  commit ${id} hidden.txt:1`],
+    [secret],
+  );
+});
+
+test("a gitleaks run that fails or complains is not a clean scan", async () => {
+  const root = repository();
+  // Each writes an empty report, so only the status or stderr gives it away.
+  for (const [index, ending] of ["exit 3", "echo problem >&2"].entries()) {
+    const folder = mkdtempSync(join(scratch, "broken-"));
+    const lines = [
+      "#!/bin/sh",
+      'for a in "$@"; do case "$a" in',
+      `--report-path=*) echo '[]' > "\${a#*=}" ;;`,
+      "esac; done",
+      ending,
+    ];
+    writeFileSync(join(folder, "gitleaks"), lines.join("\n"), { mode: 0o755 });
+    execFileSync("tar", ["-czf", "release.tar.gz", "gitleaks"], {
+      cwd: folder,
+    });
+    const archive = readFileSync(join(folder, "release.tar.gz"));
+    const { code, output } = await scan(root, {
+      gitleaks: {
+        cacheDir: join(folder, `cache${index}`),
+        url: `data:;base64,${archive.toString("base64")}`,
+        sha256: createHash("sha256").update(archive).digest("hex"),
+      },
+    });
+    assert.equal(code, 2);
+    assert.match(output.join("\n"), /gitleaks failed/);
+  }
+});
+
 test("deleted files are skipped", async () => {
   const root = repository();
   rmSync(join(root, "readme.txt"));

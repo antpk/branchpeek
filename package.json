@@ -13,7 +13,7 @@
     "lint": "biome ci",
     "format": "biome check --write",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "npm run build:page && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && npm run types && npm run lint && npm run test && cargo build --release --locked && node scripts/scan.ts"
+    "check": "node scripts/scan.ts && npm run build:page && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && npm run types && npm run lint && npm run test && cargo build --release --locked"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

@@ -45,6 +45,11 @@ test("catches home paths", () => {
     `first\\n${unix("home", "zed")}`,
     win("\\", "zed"),
     win("\\\\", "zed"),
+    unix("var", "home", "zed"),
+    unix("mnt", "c", "Users", "zed"),
+    unix("c", "Users", "zed"),
+    ["", "home", "zed", "code"].join("-"),
+    unix("projects", ["", "Users", "zed", "code"].join("-")),
     `first\\n${win("\\", "zed")}`,
     `first\\t${win("\\\\", "zed")}`,
   ]);
@@ -59,6 +64,9 @@ test("allows placeholder home paths", () => {
     unix("home", "<name>", ""),
     "$HOME/code",
     "~/code",
+    ["-", "home", "dir", "x"].join("-"),
+    ["take", "home", "pay", "x"].join("-"),
+    ["", "home", "user", "code"].join("-"),
     `example.com${unix("home", "page")}`,
   ]);
 });

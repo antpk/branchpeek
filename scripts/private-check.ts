@@ -9,7 +9,10 @@ export type ScanOptions = { path?: string; words?: string[] };
 // The lookbehind skips folders that are merely called "home" inside a longer path
 // or URL, but still catches a path written right after an escaped newline or tab.
 const HOME_PATH =
-  /(?:(?:(?<![\p{L}\p{N}_.-])|(?<=\\[nrt]))\/(?:home|Users)\/|(?:(?<![\p{L}\p{N}])|(?<=\\[nrt]))[A-Za-z]:\\{1,2}[Uu]sers\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu;
+  /(?:(?:(?<![\p{L}\p{N}_.-])|(?<=\\[nrt]))(?:(?:\/var)?\/home|(?:(?:\/mnt)?\/[A-Za-z])?\/Users)\/|(?:(?<![\p{L}\p{N}])|(?<=\\[nrt]))[A-Za-z]:\\{1,2}[Uu]sers\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu;
+// The same folder written with dashes, as agent tools name their folders. The
+// lookbehind skips flags and hyphenated words.
+const DASHED_HOME = /(?<![\p{L}\p{N}-])-(?:home|Users)-([\p{L}\p{N}_.]+)-/gu;
 const PLACEHOLDER_NAMES = new Set(["user", "you", "runner"]);
 
 const IPV4 = /(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)/g;
@@ -60,7 +63,11 @@ export function scanText(text: string, options: ScanOptions = {}): Finding[] {
   for (const [index, content] of text.split("\n").entries()) {
     const report = (rule: string) => findings.push({ rule, line: index + 1 });
 
-    for (const [, name = ""] of content.matchAll(HOME_PATH)) {
+    const homes = [
+      ...content.matchAll(HOME_PATH),
+      ...content.matchAll(DASHED_HOME),
+    ];
+    for (const [, name = ""] of homes) {
       if (!PLACEHOLDER_NAMES.has(name.replace(/[.-]+$/, "")))
         report("home-path");
     }

@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { ensureGitleaks, type GitleaksSource, ScanError } from "./gitleaks.ts";
 import { loadWords, scanText } from "./private-check.ts";
 
@@ -56,6 +56,9 @@ function git(root: string, args: string[]): string {
   return result.stdout;
 }
 
+// Without its NUL bytes, UTF-16 text in ASCII reads as plain text.
+const withoutNul = (text: string) => text.replaceAll("\0", "");
+
 function workingFiles(root: string): Piece[] {
   const listed = git(root, [
     "ls-files",
@@ -80,7 +83,7 @@ function workingFiles(root: string): Piece[] {
       pieces.push({ text: readlinkSync(full), path, part: "link target" });
     } else if (stats.isFile()) {
       pieces.push({
-        text: readFileSync(full, "utf8"),
+        text: withoutNul(readFileSync(full, "utf8")),
         path,
         part: "content",
       });
@@ -170,6 +173,7 @@ function addedLines(root: string, rev: string): Piece[] {
     ...DIFF,
     "--patch",
     "--unified=0",
+    "--inter-hunk-context=0",
     "--text",
     "--no-textconv",
     "--no-ext-diff",
@@ -209,7 +213,7 @@ function addedLines(root: string, rev: string): Piece[] {
         path = unquote(line.slice(4).replace(/\t$/, "")).replace(/^b\//, "");
       }
     } else if (line.startsWith("+")) {
-      added.push(line.slice(1));
+      added.push(withoutNul(line.slice(1)));
       numbers.push(next++);
     }
   }
@@ -309,6 +313,17 @@ function describe(hits: Hit[]): string[] {
   return [...new Set(lines)].sort();
 }
 
+// The word list is git-ignored, so a linked worktree also takes the main
+// checkout's.
+function personalWords(root: string): string[] {
+  const common = git(root, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]).replace(/\n$/, "");
+  return [...new Set([...loadWords(root), ...loadWords(dirname(common))])];
+}
+
 export async function scan(
   directory: string,
   settings: ScanSettings = {},
@@ -338,8 +353,9 @@ export async function scan(
       ...changedPaths(root, rev),
       ...addedLines(root, rev),
     ];
+    const words = personalWords(root);
     const hits = [
-      ...privateHits(pieces, loadWords(root)),
+      ...privateHits(pieces, words),
       ...secretHits(pieces, binary),
     ].filter(
       (hit) =>
@@ -349,7 +365,7 @@ export async function scan(
     const findings = describe(hits);
     const count = (part: Piece["part"], list: Piece[]) =>
       list.filter((piece) => piece.part === part).length;
-    const scanned = `${count("file name", files)} files, ${count("message", details)} commits`;
+    const scanned = `${count("file name", files)} files, ${count("message", details)} commits, at ${rev.slice(0, 12)}, ${words.length} personal words`;
     if (findings.length === 0) {
       return { code: 0, output: [`scan: clean (${scanned})`] };
     }
@@ -365,7 +381,8 @@ export async function scan(
   }
 }
 
-if (import.meta.main) {
+// Undefined on a Node without it, which must still scan.
+if (import.meta.main !== false) {
   const { code, output } = await scan(process.argv[2] ?? ".", {
     rev: process.env.SCAN_REV,
   });

@@ -20,7 +20,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-`npm run check` runs everything CI runs. Its last step scans for secrets and private details; on first use it downloads [gitleaks](https://github.com/gitleaks/gitleaks). To also catch words of your own, list them one per line in `docs/private/words.txt`, which git ignores.
+`npm run check` runs everything CI runs. Its first step scans for secrets and private details; on first use it downloads [gitleaks](https://github.com/gitleaks/gitleaks). To also catch words of your own, list them one per line in `docs/private/words.txt`, which git ignores.
 
 ## Licence
 

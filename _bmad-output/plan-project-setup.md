@@ -3,7 +3,7 @@ title: 'Project setup: skeleton, one check command, CI, secret and private-detai
 type: chore
 ticket: ''
 created: '2026-12-30'
-status: in-review
+status: built
 baseline_revision: 'f687b706846ed81a88a9fd8e5ed9c9dd17f400af'
 route: 'full'
 route_source: 'pinned'
@@ -124,6 +124,37 @@ Verdicts: high 0, medium 5, low 8, false 19, maybe-false 0.
 | I8 | `docs/private/` ignore rule not in diff | false | reject | Already in `.gitignore` at the baseline. |
 | I9 | Binary files read as UTF-8 | false | reject | Same as B3. |
 | I10 | Scanner errors exit 2 | false | reject | Non-zero, as S8 asks. |
+
+### Pass 2: fresh Sonnet on the fixed branch (A adversarial, E edge cases, V verification gaps, I intent alignment)
+
+Verdicts: high 0, medium 9, low 13, false 2, maybe-false 0.
+
+| Finding | Claim | Verdict | Route | Evidence or action |
+|---|---|---|---|---|
+| A1 | Nothing runs before a push | medium | defer | True. The brief asks for a local command and CI, not a hook. Raised with the owner as an open choice. |
+| A2 | Earlier steps can print source into CI logs before the scan | medium | patch | Scan is now the first step of `check`. |
+| A3 | Only the scanned revision: no other refs, tags or branch names | low | reject | The intent asks for the PR's range; recorded as a limit. |
+| A4 | Personal word list missing in worktrees, silently | medium | patch | Also read from the main checkout; the summary counts the words. |
+| A5a | `/var/home`, WSL and dash-encoded home paths missed | medium | patch | Rules and tests added. |
+| A5b | `-I/home`, `%2F`, `~name`, `/root`, relative `home/` missed | low | reject | Unlikely here; each needs its own guard. |
+| A6 | Some IPv6, `ip-n-n-n-n`, `%40`, `.lan` forms missed | low | reject | Outside the patterns asked for. |
+| A7 | UTF-16 files pass | medium | patch | NUL characters removed before scanning. |
+| A8 | Some gitleaks path-only rules never fire | low | reject | Numbered copies are needed so gitleaks skips nothing. |
+| A9 | Staged content not scanned | low | reject | Found in history once committed; recorded as a limit. |
+| A10 | AGENTS.md overstates history coverage | low | reject | It describes the scanned history. |
+| E1 | `diff.interHunkContext` shifts line numbers | low | patch | Flag added. |
+| E2 | A Kubernetes value added to an old file, then removed, is missed | low | reject | Would need every version of every file. |
+| E3 | A left-over `SCAN_REV` hides newer commits | low | patch | The summary names the revision. |
+| E4 | A private path printed next to another finding | false | reject | A path matching a rule or a listed word is hidden; an unknown name cannot be matched. |
+| E5 | Old Node: the script exits 0 without scanning | low | patch | Runs unless `import.meta.main === false`. |
+| E6 | Cached binary not rechecked | low | reject | carried: B7b/E7. |
+| E7 | UTF-16 (claim) | medium | patch | Same as A7. |
+| V1 | A failing gitleaks run is never tested | medium | patch | Test added. |
+| V2 | Binary-marked content in history untested | medium | patch | Test added. |
+| V3 | Quoted paths untested | low | reject | carried: V2 of pass 1. |
+| V4 | YAML extension not pinned by a test | low | reject | Unlikely to be met here. |
+| V5 | Embed test reads the debug binary | false | reject | carried: I2. |
+| I1 | The scan detects after a push rather than preventing it | medium | defer | Same as A1. |
 
 ## Design Notes
 

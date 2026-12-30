@@ -28,7 +28,7 @@ Use the versions in `rust-toolchain.toml` and `.node-version`.
 
 ```sh
 npm ci --ignore-scripts  # install; keep install scripts off
-npm run check            # everything CI runs; ends with node scripts/scan.ts
+npm run check            # everything CI runs; starts with node scripts/scan.ts
 npm run build:page       # build the page; needed before cargo and npm test
 npm test                 # Node tests in test/
 cargo test --locked      # Rust tests in tests/
