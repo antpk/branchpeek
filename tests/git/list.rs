@@ -145,6 +145,73 @@ fn removed_from_the_index_but_still_there() {
 }
 
 #[test]
+fn an_ignored_file_removed_from_the_index_is_not_looked_at() {
+    let fixture = Fixture::new();
+    fixture.commit(".env", "A=1\n");
+    fixture.git(&["checkout", "-q", "-b", "topic"]);
+    fixture.git(&["rm", "-q", "--cached", ".env"]);
+    fixture.write(".gitignore", ".env\n");
+    fixture.write(".env", "A=made-up secret\n");
+    // The same content as the base, which must not pair the two.
+    fixture.write("copy", "A=1\n");
+    for committed in [false, true] {
+        if committed {
+            fixture.git(&["add", ".gitignore"]);
+            fixture.git(&["commit", "-q", "-m", "change"]);
+        }
+        let comparison = if committed {
+            against("main")
+        } else {
+            Comparison::Uncommitted
+        };
+        let entries = list(&fixture, &comparison);
+        let moved = find(&entries, "copy");
+        assert_eq!(moved.state, Moved);
+        assert_eq!(moved.old_path.as_ref().unwrap().as_bytes(), b".env");
+        assert!(entries.iter().all(|e| e.path.as_bytes() != b".env"));
+        fs::rename(fixture.path().join("copy"), fixture.path().join("aside")).unwrap();
+        fixture.write("aside", "other\n");
+        let entries = list(&fixture, &comparison);
+        let env = find(&entries, ".env");
+        assert_eq!((env.state, env.untracked), (Deleted, false));
+
+        let repository = Repository::open(fixture.path()).unwrap();
+        let base = repository.resolve(&comparison).unwrap();
+        let path = branchpeek::git::RepoPath::new(".env").unwrap();
+        let versions = repository.read(&base, &path, None).unwrap();
+        assert_eq!(versions.new, branchpeek::git::Version::Missing);
+        remove(&fixture, "aside");
+        fixture.write("copy", "A=1\n");
+    }
+}
+
+#[test]
+fn a_staged_mode_change_without_filemode() {
+    let fixture = Fixture::new();
+    fixture.commit("file", "one\n");
+    fixture.git(&["config", "core.filemode", "false"]);
+    fixture.git(&["update-index", "--chmod=+x", "file"]);
+    assert_eq!(states(&uncommitted(&fixture)), [("file", Modified)]);
+}
+
+#[test]
+fn a_path_both_sides_renamed_is_listed() {
+    let fixture = Fixture::new();
+    fixture.commit("orig", "one\n");
+    fixture.git(&["checkout", "-q", "-b", "other"]);
+    fixture.git(&["mv", "orig", "theirs"]);
+    commit_all(&fixture);
+    fixture.git(&["checkout", "-q", "main"]);
+    fixture.git(&["mv", "orig", "ours"]);
+    commit_all(&fixture);
+    let merge = git_output(fixture.path(), &["merge", "other"]);
+    assert!(!merge.status.success());
+    let entries = uncommitted(&fixture);
+    let orig = find(&entries, "orig");
+    assert_eq!((orig.state, orig.conflicted), (Deleted, true));
+}
+
+#[test]
 fn a_branch_includes_committed_and_uncommitted_work() {
     let fixture = Fixture::new();
     fixture.commit("file", "one\n");

@@ -114,6 +114,8 @@ impl Repository {
             None => Working::Other(Version::Missing),
         };
 
+        let conflicted = sources.as_ref().is_some_and(|sources| sources.conflicted);
+
         let old_object = match old_path {
             None => sources.and_then(|sources| sources.base),
             Some(old_path) => {
@@ -133,7 +135,8 @@ impl Repository {
             Working::File(bytes) => content(bytes),
             Working::Other(version) | Working::Index(version) => version,
         };
-        if old == Version::Missing && new == Version::Missing {
+        // A conflicted path is listed even with no version on either side.
+        if old == Version::Missing && new == Version::Missing && !conflicted {
             return Err(Error::NotFound);
         }
         Ok(Versions { old, new })

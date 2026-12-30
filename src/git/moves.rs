@@ -320,3 +320,21 @@ fn next_blob<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     *rest = after.get(size + 1..)?;
     Some(content)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn similarity_is_bounded_in_files_and_bytes() {
+        let mut files = Limit::default();
+        assert!((0..MAX_FILES).all(|_| files.take(1)));
+        assert!(files.full() && !files.take(1));
+
+        let mut bytes = Limit::default();
+        let fitting = MAX_TOTAL_BYTES / MAX_FILE_BYTES;
+        assert!((0..fitting).all(|_| bytes.take(MAX_FILE_BYTES)));
+        assert!(bytes.full() && !bytes.take(1));
+        assert!(!Limit::default().take(0) && !Limit::default().take(MAX_FILE_BYTES + 1));
+    }
+}

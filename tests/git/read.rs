@@ -210,6 +210,10 @@ fn removed_from_the_index_but_in_the_base() {
     fixture.write("again", "two\n");
     fixture.write(".gitignore", "kept\nagain\n");
     fixture.write("kept", "two\n");
+    // Ignored now, so what is on disk is nobody's to see.
+    assert_eq!(read(&fixture, "kept"), (text("one\n"), Missing));
+    assert_eq!(read(&fixture, "again"), (text("one\n"), Missing));
+    fixture.write(".gitignore", "");
     assert_eq!(read(&fixture, "kept"), (text("one\n"), text("two\n")));
     assert_eq!(read(&fixture, "again"), (text("one\n"), text("two\n")));
 }
@@ -279,6 +283,21 @@ fn conflict() {
         panic!("{new:?}");
     };
     assert!(new.contains("<<<<<<<") && new.contains("theirs\n"), "{new}");
+}
+
+#[test]
+fn a_path_both_sides_renamed_can_be_read() {
+    let fixture = Fixture::new();
+    fixture.commit("orig", "one\n");
+    fixture.git(&["checkout", "-q", "-b", "other"]);
+    fixture.git(&["mv", "orig", "theirs"]);
+    commit_all(&fixture);
+    fixture.git(&["checkout", "-q", "main"]);
+    fixture.git(&["mv", "orig", "ours"]);
+    commit_all(&fixture);
+    let merge = crate::fixture::git_output(fixture.path(), &["merge", "other"]);
+    assert!(!merge.status.success());
+    assert_eq!(read(&fixture, "orig"), (Missing, Missing));
 }
 
 #[test]

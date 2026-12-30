@@ -68,7 +68,9 @@ pub(super) struct Sources {
     pub(super) index: Option<Object>,
     pub(super) skip_worktree: bool,
     assume_unchanged: bool,
-    conflicted: bool,
+    pub(super) conflicted: bool,
+    /// Listed as untracked and not ignored.
+    listed: bool,
     /// An untracked repository inside this one.
     nested: bool,
     /// `diff-index` named it.
@@ -156,7 +158,12 @@ impl Repository {
                     (Some(old), None) => {
                         entries.push(entry(State::Deleted, kind_of(old.mode), false));
                     }
-                    (None, None) => {}
+                    // Both sides of a conflict may have renamed it away.
+                    (None, None) => {
+                        if let Some(stage) = sources.index.as_ref().filter(|_| sources.conflicted) {
+                            entries.push(entry(State::Deleted, kind_of(stage.mode), false));
+                        }
+                    }
                 }
                 continue;
             };
@@ -167,8 +174,16 @@ impl Repository {
                 entries.push(entry(State::New, kind, untracked));
                 continue;
             };
-            let same_mode = old.mode == mode
-                || (!filemode && kind == Kind::File && kind_of(old.mode) == Kind::File);
+            // Without `core.filemode`, a file's mode is the one in the index.
+            let loose = !filemode && kind == Kind::File;
+            let staged = sources
+                .index
+                .as_ref()
+                .filter(|index| loose && kind_of(index.mode) == Kind::File);
+            let same_mode = match staged {
+                Some(index) => old.mode == index.mode,
+                None => old.mode == mode || (loose && kind_of(old.mode) == Kind::File),
+            };
             let mut state = State::Modified;
             if same_mode {
                 // `None` when the content could not be read.
@@ -209,13 +224,18 @@ impl Repository {
     }
 
     /// The mode of what is on disk, without following any symbolic link.
-    /// `None` when there is no file, link or submodule folder there.
+    /// `None` when there is no file, link or submodule folder there, and for
+    /// a path that is neither in the index nor listed as untracked, so that an
+    /// ignored file is never looked at.
     pub(super) fn working_mode(
         &self,
         path: &RepoPath,
         sources: &Sources,
         folders: &mut HashMap<Vec<u8>, bool>,
     ) -> Option<u32> {
+        if sources.index.is_none() && !sources.listed {
+            return None;
+        }
         let bytes = path.as_bytes();
         for (end, _) in bytes.iter().enumerate().filter(|&(_, &b)| b == b'/') {
             let parent = &bytes[..end];
@@ -390,7 +410,9 @@ pub(super) fn read_untracked(
         // A repository inside this one is listed as `folder/`.
         let folder = record.strip_suffix(b"/");
         if let Ok(path) = RepoPath::new(folder.unwrap_or(record)) {
-            paths.entry(path).or_default().nested = folder.is_some();
+            let sources = paths.entry(path).or_default();
+            sources.listed = true;
+            sources.nested = folder.is_some();
         }
     }
     Ok(())
