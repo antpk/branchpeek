@@ -3,14 +3,14 @@ title: 'Part 3: the branchpeek command and local page server'
 type: feature
 ticket: ''
 created: '2026-12-30'
-status: in-progress
+status: in-review
 baseline_revision: 'af65e4c1aa631e5a945b14ff53e28eece278a006'
 route: full
 route_source: pinned
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: thorough
+review_source: pinned
+lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-alignment']
 review_loop_iteration: 0
 context: ['AGENTS.md', 'docs/plan.md']
 ---
@@ -37,7 +37,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 | E2 | Click before page | click X, then tab | tab goes to X after 1.5 s | — |
 | E3 | No click | tab, nothing for the wait time | list of open folders | — |
 | E4 | Earlier folder open | X already claimed by a tab; new tab, then click Y | new tab goes to Y, never X | — |
-| E5 | Two clicks close, two folders | clicks X and Y, two tabs, any order overlapping | each tab lists, X and Y on top | — |
+| E5 | Two clicks close, two folders | two tabs waiting together, or both clicks before them | each tab lists, X and Y on top (a lone tab that already went at once, E1, is not in doubt) | — |
 | E6 | Two tabs, one click | click X, tabs A and B | both list | — |
 | E7 | Tab closed while waiting | closed tab, live tab, click X | live tab goes to X | closed tab dropped |
 | E8 | Many tabs waiting | 8 already waiting, one more | it gets the list at once; other pages still answer | — |
@@ -123,6 +123,39 @@ The redirect puts the folder's address in the tab, so a reload stays on it. At m
 - Hub approval of af65e4c, with changes (also in the frozen section): immediate redirect in the usual case; cross-site top-level visits with the key; refuse id collisions; `serve` independent of its starter; hard-kill, request-limit and tab-cap requirements; development settings; notes for parts 4 and 5.
 
 ## Review Triage Log
+
+### Round 1: Gemini Helium, four lenses, on d06959c
+
+Verdicts: 0 high, 3 medium, 10 low, 10 false or by design. No intent gap, no plan loopback.
+
+| # | Lens | Finding | Verdict | Route and evidence |
+|---|------|---------|---------|--------------------|
+| 1 | verification gap; intent alignment (E9) | `main.js` is never run | medium | patched: Node test with stubbed `document` and `fetch`, both replies |
+| 2 | verification gap; blind | `--click` default folder untested | medium | patched: end-to-end test |
+| 3 | verification gap | `stop` with another identity untested | medium | patched: end-to-end test |
+| 4 | verification gap; blind | other-port warning untested | low | patched: end-to-end test |
+| 5 | blind | `serve` exit 3 and `stop` with no server unasserted | low | patched: end-to-end test |
+| 6 | intent alignment (R2) | unknown id checked on one route | low | patched: three routes |
+| 7 | intent alignment (E5) | interleaved orders untested; row E5 said "any order", which the immediate redirect does not do | low | patched: two unit tests, row E5 reworded |
+| 8 | blind | a click retired by a list still counts as a second folder, so a later press may list | low | patched in README: safe (never a wrong folder); ignoring retired clicks would let a late tab take a later press |
+| 9 | blind; edge case | request over 8 KiB is dropped and retried 15 s | false | the folder is canonical, so at most PATH_MAX (4096), under the limit |
+| 10 | blind | reopen drops a folder that fails | low | rejected: it failed because it is gone; the message gives the count |
+| 11 | blind | a failed `list` during replacement ends in a timeout | low | rejected: needs a hung old server, and it fails loudly |
+| 12 | blind | a later spawn hides an earlier error | low | rejected: the failure that ends the attempts is the one shown |
+| 13 | blind; edge case | `peek` interrupted drops a live tab | false | the socket is non-blocking and no signal handler is installed |
+| 14 | blind | folders are canonicalized under the lock | low | rejected: needs the user's own folder to hang; the fix splits the open-folders API |
+| 15 | blind | head is rescanned on every read | low | rejected: bounded by 8 KiB, 5 s and 32 connections |
+| 16 | blind | symlink swap while reading the key, lock and log | false | the folder is 0700 and ours, so only the same user can swap, which is not protected against |
+| 17 | blind | bad `BRANCHPEEK_PORT` exits 1, bad `--port` exits 2 | low | rejected: both name the variable or option |
+| 18 | blind | a lost reply records a click twice | false | a reply is lost only if the server dies, and its clicks die with it |
+| 19 | blind | page shows "not open" for every error | low | rejected: placeholder; the advice is right when the server is gone too |
+| 20 | edge case | a ninth tab restarts the quiet time | low | rejected: it is a press too, and waiting longer is the safe side |
+| 21 | edge case | `+7420` accepted as a port | false | it is the number asked for |
+| 22 | edge case | unreadable socket ends in a timeout | low | rejected: needs files made by root in the user's own folder |
+| 23 | verification gap; intent alignment; edge case | macOS tests use a 500 ms sleep and are not run | low | rejected: CI is Linux; macOS has no equal way to see a waiting thread. Reported as not tried |
+| 24 | intent alignment | E2's 1.5 s is tested at its real value only in unit tests | false | that test asserts the default; end-to-end tests shorten the times on purpose |
+| 25 | intent alignment | R4 is tested only with an injected id | false | a real collision cannot be made |
+| 26 | intent alignment | any port is accepted in `Host` | false | decided in Design Notes: forwarding may change the port; the name stops rebinding |
 
 ## Verification
 

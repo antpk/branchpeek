@@ -312,6 +312,29 @@ mod tests {
     }
 
     #[test]
+    fn two_clicks_each_after_their_own_tab_both_go_at_once() {
+        let mut e = entrance();
+        let a = e.arrive(ms(100_000)).unwrap();
+        e.click(X, ms(100_100));
+        assert_eq!(e.evaluate(a, ms(100_100)), Go(X));
+        let b = e.arrive(ms(100_200)).unwrap();
+        e.click(Y, ms(100_300));
+        assert_eq!(e.evaluate(b, ms(100_300)), Go(Y));
+    }
+
+    #[test]
+    fn two_clicks_each_before_their_own_tab_both_list() {
+        let mut e = entrance();
+        e.click(X, ms(100_000));
+        let a = e.arrive(ms(100_100)).unwrap();
+        assert_eq!(e.evaluate(a, ms(100_100)), Wait(ms(101_600)));
+        e.click(Y, ms(100_200));
+        assert_eq!(e.evaluate(a, ms(100_200)), List(vec![Y, X]));
+        let b = e.arrive(ms(100_300)).unwrap();
+        assert_eq!(e.evaluate(b, ms(100_300)), List(vec![Y, X]));
+    }
+
+    #[test]
     fn pruning_keeps_what_a_waiting_tab_can_count() {
         let mut e = entrance();
         e.click(X, ms(100_000));

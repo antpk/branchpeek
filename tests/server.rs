@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -442,6 +443,70 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
     sandbox.run(&["stop"]).success();
     assert!(!sandbox.run(&["status"]).status.success());
     wait_until("the server to end", || sandbox.servers().is_empty());
+}
+
+#[test]
+fn a_click_without_a_folder_takes_t3_codes_and_a_plain_launch_does_not() {
+    let sandbox = Sandbox::new();
+    let [worktree, project, current] =
+        ["worktree", "project", "current"].map(|name| sandbox.folder(name));
+    let shown = |args: &[&str], set: [Option<&Path>; 2]| {
+        let mut command = sandbox.command();
+        command.args(args).current_dir(&current);
+        for (name, value) in ["T3CODE_WORKTREE_PATH", "T3CODE_PROJECT_ROOT"]
+            .into_iter()
+            .zip(set)
+        {
+            if let Some(value) = value {
+                command.env(name, value);
+            }
+        }
+        Address::parse(&finish(command).success()).facts()
+    };
+    let (w, p, empty) = (worktree.as_path(), project.as_path(), Path::new(""));
+    for (set, folder) in [
+        ([Some(w), Some(p)], &worktree),
+        ([Some(empty), Some(p)], &project),
+        ([None, Some(p)], &project),
+        ([Some(empty), Some(empty)], &current),
+        ([None, None], &current),
+    ] {
+        assert_eq!(shown(&["--click"], set), facts_of(folder), "{set:?}");
+    }
+    assert_eq!(shown(&[], [Some(w), Some(p)]), facts_of(&current));
+}
+
+#[test]
+fn only_the_named_server_is_stopped_and_other_requests_leave_it() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("stays");
+
+    // Nothing to stop is not a failure.
+    sandbox.run(&["stop"]).success();
+    let address = sandbox.open(&folder);
+    let server = sandbox.server();
+
+    let mut control = UnixStream::connect(sandbox.state().join("server.sock")).unwrap();
+    control.set_read_timeout(Some(PATIENCE)).unwrap();
+    control.write_all(b"stop\0other").unwrap();
+    control.shutdown(Shutdown::Write).unwrap();
+    let mut reply = Vec::new();
+    control.read_to_end(&mut reply).unwrap();
+    assert!(reply.starts_with(b"err\0"), "{reply:?}");
+
+    assert_eq!(sandbox.run(&["serve"]).status.code(), Some(3));
+
+    let other = if address.port == 1 { 2 } else { 1 };
+    let ran = sandbox.run(&["status", "--port", &other.to_string()]);
+    for part in [
+        format!("on port {}, not {other};", address.port),
+        "`branchpeek stop`".to_owned(),
+    ] {
+        assert!(ran.err.contains(&part), "{part}: {}", ran.err);
+    }
+
+    assert_eq!(sandbox.server(), server);
+    assert_eq!(address.facts(), facts_of(&folder));
 }
 
 #[test]
@@ -907,13 +972,15 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
         assert_eq!(reply.status, status, "{shown}");
         assert_eq!(reply.body, "", "{shown}");
     }
-    let unknown = get(port, &format!("/{key}/f/{}/", "0".repeat(32)));
-    assert_eq!(unknown.status, 404);
-    assert!(
-        unknown.body.contains("Run `branchpeek`"),
-        "{}",
-        unknown.body
-    );
+    for rest in ["/", "/facts", ""] {
+        let unknown = get(port, &format!("/{key}/f/{}{rest}", "0".repeat(32)));
+        assert_eq!(unknown.status, 404, "{rest}");
+        assert!(
+            unknown.body.contains("Run `branchpeek`"),
+            "{}",
+            unknown.body
+        );
+    }
 
     // R3 with the key, and a forwarded port.
     let served = [

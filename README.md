@@ -30,7 +30,7 @@ The first command starts a small server in the background, on `127.0.0.1:7420` (
 
 What the key does not protect against: root and programs running as you, another user of the machine who takes the port first and imitates the page, and another user tying up connections.
 
-Two limits of the entrance, because a browser tab carries nothing that ties it to a command. Two buttons pressed within a fraction of a second can send the first tab to the second folder. A press whose tab never loaded can, within 10 seconds, be taken by another tab whose own command is slow. The page always names the folder it shows.
+Two limits of the entrance, because a browser tab carries nothing that ties it to a command. Two buttons pressed within a fraction of a second can send the first tab to the second folder. A press whose tab never loaded can, within 10 seconds, be taken by another tab whose own command is slow. The page always names the folder it shows. After a doubt, further presses within about 10 seconds may show the list too.
 
 ## Working on it
 
