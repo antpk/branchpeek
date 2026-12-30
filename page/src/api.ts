@@ -6,6 +6,8 @@ import {
   parseError,
   parseFacts,
   parseList,
+  parseVersions,
+  type Versions,
 } from "./model.ts";
 
 /** An error whose message is a sentence for the person looking. */
@@ -36,6 +38,13 @@ export async function getFacts(): Promise<Facts> {
 
 export async function getList(route: string): Promise<List> {
   return parseList(await ask(route));
+}
+
+export async function getVersions(
+  snapshot: number,
+  number: number,
+): Promise<Versions> {
+  return parseVersions(await ask(`file/${snapshot}/${number}`));
 }
 
 export function sentenceFor(error: unknown): string {

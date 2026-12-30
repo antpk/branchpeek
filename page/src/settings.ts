@@ -1,10 +1,13 @@
 // What is remembered between visits, and the panel's width rules. Pure.
 
+import { VIEW_CHOICES, type ViewChoice } from "./changes.ts";
+
 export type Settings = {
   /** Null until the person has chosen a width. */
   width: number | null;
   hidden: boolean;
   changesOnly: boolean;
+  view: ViewChoice;
 };
 
 export const SETTINGS_KEY = "branchpeek.panel";
@@ -23,11 +26,12 @@ export function parseSettings(text: string | null): Settings {
   } catch {
     // Garbage: the defaults.
   }
-  const { width, hidden, changesOnly } = found;
+  const { width, hidden, changesOnly, view } = found;
   return {
     width: typeof width === "number" && Number.isFinite(width) ? width : null,
     hidden: hidden === true,
     changesOnly: changesOnly === true,
+    view: VIEW_CHOICES.find((choice) => choice === view) ?? "auto",
   };
 }
 

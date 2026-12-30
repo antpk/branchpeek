@@ -243,13 +243,162 @@ main.panel-hidden {
 #pane {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
 }
 
-.chosen {
+#file-head {
+  flex: none;
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.file-title,
+.file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-width: 0;
+}
+
+#file-path {
   margin: 0;
+  font:
+    600 1rem ui-monospace,
+    monospace;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  min-width: 0;
+}
+
+#file-from {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+
+#file-from:empty {
+  display: none;
+}
+
+#file-state {
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+  white-space: nowrap;
+}
+
+#file-state[data-state="new"] {
+  color: light-dark(#0a7a3b, #5ecc71);
+}
+
+#file-state[data-state="modified"] {
+  color: light-dark(#0560c4, #6cb4ff);
+}
+
+#file-state[data-state="moved"] {
+  color: light-dark(#8a6100, #ffd452);
+}
+
+#file-state[data-state="deleted"] {
+  color: light-dark(#c01c28, #ff7b76);
+}
+
+#file-state[data-state="untracked"] {
+  color: light-dark(#7a3fc4, #c49bff);
+}
+
+#file-state[data-state="conflicted"] {
+  color: var(--conflict-color);
+}
+
+#file-position {
+  color: var(--muted);
+}
+
+.group {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.group,
+#whole {
+  white-space: nowrap;
+}
+
+button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+#file-note,
+#file-message {
+  flex: none;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#file-note {
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+#file-note:empty {
+  display: none;
+}
+
+#code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: light-dark(#ffffff, #0a0a0a);
+}
+
+/* The theme's colours. The component would set them with a style element, which
+   the content security policy blocks. test/page.test.ts holds them to the
+   theme's own. */
+diffs-container {
+  --diffs-light-bg: #ffffff;
+  --diffs-light: #0a0a0a;
+  --diffs-light-addition-color: #18a46c;
+  --diffs-light-deletion-color: #d52c36;
+  --diffs-light-modified-color: #009fff;
+  --diffs-dark-bg: #0a0a0a;
+  --diffs-dark: #fafafa;
+  --diffs-dark-addition-color: #07c480;
+  --diffs-dark-deletion-color: #ff2e3f;
+  --diffs-dark-modified-color: #009fff;
+}
+
+#keys-help {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  max-width: min(30rem, 90vw);
+}
+
+#keys-help h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+#keys-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 1rem;
+  margin: 0;
+}
+
+#keys-help dt {
   font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+#keys-help dd {
+  margin: 0;
 }

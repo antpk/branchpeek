@@ -2,6 +2,7 @@
 // chosen file.
 
 import { FileTree } from "@pierre/trees";
+import { type Direction, stepPath } from "./changes.ts";
 import type { Entry, List } from "./model.ts";
 import type { Chosen } from "./pane.ts";
 import { addMarks } from "./tree-style.ts";
@@ -16,6 +17,8 @@ export type Shown = {
   /** Chooses the first file the filter leaves. */
   chooseMatch(): void;
   focus(): void;
+  /** Chooses the next or previous changed file; false when there is none. */
+  step(direction: Direction): boolean;
 };
 
 export function setUpTree(
@@ -42,11 +45,20 @@ export function setUpTree(
     chosenPath = path;
     const number = path === null ? undefined : built?.indexOf.get(path);
     const entry = number === undefined ? undefined : list?.files[number];
-    chose(
-      number === undefined || !entry
-        ? null
-        : { snapshot: (list as List).snapshot, number, entry },
-    );
+    if (number === undefined || !entry) {
+      chose(null);
+      return;
+    }
+    const { changed, changedPaths } = built as Tree;
+    chose({
+      snapshot: (list as List).snapshot,
+      number,
+      entry,
+      at: changed.indexOf(number),
+      changed: changed.length,
+      previous: stepPath(changedPaths, path, -1) !== null,
+      next: stepPath(changedPaths, path, 1) !== null,
+    });
   };
 
   const paths = () =>
@@ -83,6 +95,12 @@ export function setUpTree(
     if (!tree || chosenPath === null) return;
     for (const path of tree.getSelectedPaths()) {
       if (path !== chosenPath) tree.getItem(path)?.deselect();
+    }
+    // Open the folders above it, so that the row is there to be seen.
+    const names = chosenPath.split("/");
+    for (let i = 1; i < names.length; i++) {
+      const folder = tree.getItem(`${names.slice(0, i).join("/")}/`);
+      if (folder && "expand" in folder) folder.expand();
     }
     tree.getItem(chosenPath)?.select();
     tree.scrollToPath(chosenPath, { offset: "center" });
@@ -177,6 +195,14 @@ export function setUpTree(
         choose(path);
         select();
       }
+    },
+    step(direction) {
+      if (!built) return false;
+      const path = stepPath(built.changedPaths, chosenPath, direction);
+      if (path === null) return false;
+      choose(path);
+      select();
+      return true;
     },
     focus() {
       const shadow = tree?.getFileTreeContainer()?.shadowRoot;

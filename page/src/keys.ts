@@ -6,6 +6,11 @@ export type Actions = {
   focusFilter(): void;
   /** Escape in the filter. */
   leaveFilter(): void;
+  change(direction: 1 | -1): void;
+  file(direction: 1 | -1): void;
+  cycleView(): void;
+  toggleWhole(): void;
+  toggleHelp(): void;
 };
 
 export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
@@ -28,6 +33,13 @@ export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
       b: actions.togglePanel,
       c: actions.toggleChangesOnly,
       "/": actions.focusFilter,
+      n: () => actions.change(1),
+      p: () => actions.change(-1),
+      j: () => actions.file(1),
+      k: () => actions.file(-1),
+      u: actions.cycleView,
+      e: actions.toggleWhole,
+      "?": actions.toggleHelp,
     }[event.key];
     if (!action) return;
     event.preventDefault();

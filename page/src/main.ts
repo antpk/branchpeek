@@ -1,17 +1,11 @@
-import { CodeView } from "@pierre/diffs";
 import { getFacts, getList, sentenceFor } from "./api.ts";
 import { setUpPicker } from "./compare.ts";
 import { showHeader } from "./header.ts";
 import { setUpKeys } from "./keys.ts";
-import { showChosen } from "./pane.ts";
+import { type Pane, setUpPane } from "./pane.ts";
 import { loadSettings, saveSettings, setUpPanel } from "./panel.ts";
-import { THEMES } from "./setup.ts";
 import { setUpTree } from "./tree.ts";
 import { type Comparison, listRoute } from "./view.ts";
-
-// Not used yet: exported so that the bundle already carries them, at the size
-// and with the notices it will have.
-export const components = { CodeView, THEMES };
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -26,15 +20,18 @@ const panel = setUpPanel(
   element<HTMLButtonElement>("panel-toggle"),
   settings,
 );
-const pane = element("pane");
 const note = element("tree-note");
 const tree = setUpTree(
   element("tree"),
   element("count"),
   note,
   settings.changesOnly,
-  (chosen) => showChosen(pane, chosen),
+  (chosen) => void pane.showChosen(chosen),
 );
+const pane: Pane = setUpPane(settings, {
+  stepFile: (direction) => tree.step(direction),
+  save: () => saveSettings(settings),
+});
 
 const changesOnly = element<HTMLInputElement>("changes-only");
 const filter = element<HTMLInputElement>("filter");
@@ -68,6 +65,11 @@ setUpKeys(filter, {
     tree.setFilter("");
     tree.focus();
   },
+  change: pane.change,
+  file: (direction) => void tree.step(direction),
+  cycleView: pane.cycleView,
+  toggleWhole: pane.toggleWhole,
+  toggleHelp: () => element("keys-help").togglePopover(),
 });
 
 // Answers may arrive in another order than they were asked for.
@@ -88,7 +90,7 @@ async function load(comparison: Comparison): Promise<void> {
   element("panel").removeAttribute("aria-busy");
 }
 
-showChosen(pane, null);
+void pane.showChosen(null);
 try {
   const facts = await getFacts();
   showHeader(

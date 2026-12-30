@@ -14,6 +14,7 @@
         <h1 id="repository">Branchpeek</h1>
         <span id="branch"></span>
         <span id="folder" class="path"></span>
+        <button type="button" popovertarget="keys-help" title="List of keys (?)">Keys</button>
       </div>
       <div class="compare">
         <fieldset aria-label="What to compare">
@@ -37,7 +38,50 @@
       </nav>
       <!-- biome-ignore lint/a11y/useSemanticElements: a separator that resizes is not an hr -->
       <div id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="panel" aria-label="Width of the file panel" aria-valuenow="320"></div>
-      <section id="pane" aria-label="Chosen file"></section>
+      <section id="pane" aria-label="Chosen file">
+        <div id="file-head" hidden>
+          <div class="file-title">
+            <h2 id="file-path">File</h2>
+            <span id="file-state"></span>
+            <span id="file-from"></span>
+          </div>
+          <div class="file-tools">
+            <span id="file-position" role="status"></span>
+            <span class="group">
+              <button id="previous-file" type="button" title="Previous changed file (k)">← File</button>
+              <button id="next-file" type="button" title="Next changed file (j)">File →</button>
+            </span>
+            <span class="group">
+              <button id="previous-change" type="button" title="Previous change (p)">↑ Change</button>
+              <button id="next-change" type="button" title="Next change (n)">↓ Change</button>
+            </span>
+            <label>View <select id="view" title="Side by side or one column (u)">
+              <option value="auto">Auto</option>
+              <option value="split">Side by side</option>
+              <option value="unified">One column</option>
+            </select></label>
+            <button id="whole" type="button" aria-pressed="false" title="Show unchanged lines too (e)" hidden>Whole file</button>
+          </div>
+        </div>
+        <p id="file-note" role="status"></p>
+        <p id="file-message" role="status">No file chosen.</p>
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
+        <section id="code" aria-label="File contents" tabindex="0" hidden></section>
+      </section>
     </main>
+    <div id="keys-help" popover>
+      <h2>Keys</h2>
+      <dl>
+        <dt>n / p</dt><dd>Next or previous change, going on to the next file</dd>
+        <dt>j / k</dt><dd>Next or previous changed file</dd>
+        <dt>u</dt><dd>View: auto, side by side, one column</dd>
+        <dt>e</dt><dd>Whole file, or changes with their surroundings</dd>
+        <dt>/</dt><dd>Filter files by name</dd>
+        <dt>c</dt><dd>Changes only</dd>
+        <dt>b</dt><dd>Show or hide the file panel</dd>
+        <dt>?</dt><dd>This list</dd>
+        <dt>Esc</dt><dd>Close this list; leave the filter</dd>
+      </dl>
+    </div>
   </body>
 </html>

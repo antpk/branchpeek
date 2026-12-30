@@ -62,7 +62,12 @@ test("a file gets a bundled language or plain text", () => {
 });
 
 test("stored settings that are missing or garbage give the defaults", () => {
-  const defaults = { width: null, hidden: false, changesOnly: false };
+  const defaults = {
+    width: null,
+    hidden: false,
+    changesOnly: false,
+    view: "auto",
+  };
   for (const text of [null, "", "{", "null", "7", '"a"', "[]"]) {
     assert.deepEqual(parseSettings(text), defaults, String(text));
   }
@@ -71,8 +76,10 @@ test("stored settings that are missing or garbage give the defaults", () => {
     defaults,
   );
   assert.deepEqual(
-    parseSettings('{"width":300,"hidden":true,"changesOnly":true}'),
-    { width: 300, hidden: true, changesOnly: true },
+    parseSettings(
+      '{"width":300,"hidden":true,"changesOnly":true,"view":"split"}',
+    ),
+    { width: 300, hidden: true, changesOnly: true, view: "split" },
   );
 });
 
