@@ -3,14 +3,14 @@ title: 'The page: file tree and side-by-side diff'
 type: feature
 ticket: ''
 created: '2026-12-30'
-status: in-progress
+status: built
 baseline_revision: 'c33f3aeeb1009fc3a9f8e7bc9b52530ff0316a42'
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: thorough
+review_source: pinned
+lenses_ran: ['helium:blind-hunter', 'helium:edge-case-hunter', 'helium:verification-gap', 'probe', 'blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-alignment', 'fix-review']
 review_loop_iteration: 0
 context: ['docs/plan.md', '_bmad-output/deferred-work.md']
 ---
@@ -84,6 +84,94 @@ The hub's brief stands for plan approval: it asks for a working version and scre
 ## Plan Change Log
 
 ## Review Triage Log
+
+81 findings: false: 9, medium: 21, low: 49, maybe-false: 2; routes reject: 29, patch: 35, defer: 17.
+
+Round 1 (H) is Helium, medium effort; round 2 is Sonnet: probe (P), blind (B), edge (E), verification gap (V), intent (I); F reviews the fixes.
+
+| Finding | Verdict | Route | Evidence |
+|---|---|---|---|
+| H1 open.ts go/url unchecked | false | reject | The server builds only /key/f/id/ paths. |
+| H2 listen since/timeout unchecked | false | reject | The server always sends since and ends the wait at 60 s. |
+| H3 header named new branch over old content | medium | patch | Fixed in main.ts. |
+| H4 pane stuck on 'reading again' | medium | patch | Fixed in pane.ts. |
+| H5 focus reload reset the stale retry cap | low | patch | Only manual reload resets. |
+| H6 file header ahead of body after a failed read | low | reject | The page says it may be out of date. |
+| H7 gone file path kept and reselected | low | reject | A file that returns is rightly reselected. |
+| H8 'Changes only' hides the chosen unchanged file | low | reject | The file stays open, as expected. |
+| H9 redundant tree resets on reload | low | reject | Measured fast with 50,000 files. |
+| H10 filter Enter picked first in list order | low | patch | Uses tree order; trimming spaces left. |
+| H11 focus() on a hidden tree | low | patch | Does nothing when hidden. |
+| H12 fallback notice never clears | false | reject | It explains the comparison until one is chosen. |
+| H13 change position recorded late | low | reject | A two-frame window. |
+| H14 extra blank line in full view | maybe-false | reject | Cosmetic if real; needs a render of a file ending in a blank line. |
+| H15 fallback view could throw | maybe-false | reject | No input shown that makes it throw. |
+| H16 arrows ignored inside the code view | false | reject | The focused column scrolls natively. |
+| H17 folders reopen after dropping under 200 changes | low | reject | Rare; needs more state. |
+| H18 symlink to submodule wording | low | reject | Rare; needs more branches. |
+| H19 parser strictness | false | reject | The server never sends these. |
+| H20 open.ts never run by a test | medium | patch | test/entrance.test.ts. |
+| H21 page wiring untested | medium | defer | No DOM test tool in the project. |
+| H22 replace during a queued reload untested | low | reject | One line, covered by reading. |
+| H23 busy retry abort untested | low | patch | Test added. |
+| H24 describeFile cases untested | low | reject | No behaviour at risk beyond wording. |
+| H25 parser rejections untested | low | reject | Server output is pinned instead. |
+| H26 pickChange boundary untested | low | reject | Cosmetic. |
+| H27 --old-name marker untested | low | patch | Test added. |
+| P1 six list tabs stall all others | medium | patch | A hidden tab drops its listen. |
+| P2 swapped .git shows another repository | medium | patch | .git identity remembered. |
+| P3 submodule or sparse entry read at a later moment without stale | low | defer | Stamps do not cover them. |
+| P4 reload picks another file with the same shown name | low | patch | Backslashes doubled in shown names. |
+| P5 focus lost changing file from the code view | medium | patch | Focus kept. |
+| P6 keys act behind the Keys popover | low | patch | Ignored while open. |
+| P7 2,000,000-line file freezes 5 s | low | defer | Needs a line cap. |
+| P8 ref over about 4,000 bytes cannot be compared | low | reject | Pathological name. |
+| P9 sparse checkout lists twice | low | defer | Speed only. |
+| P10 bidi and control characters shown raw in names | medium | patch | Shown as escapes. |
+| P11 automatic reload dropped during a load | medium | patch | One follow-up is queued. |
+| B1 deleted and new file of one path share state | low | patch | Identity includes deleted. |
+| B2 out-of-date banner stays | low | patch | Cleared on a good read. |
+| B3 list tabs stall others | medium | patch | Same as P1. |
+| B4 abandoned requests hold git turns | low | defer | 45 fast key presses showed no busy; slow repositories only. |
+| B5 four kept lists cause false stale | medium | patch | 2 per comparison, 8 in all. |
+| B6 auto reload dropped | medium | patch | Same as P11. |
+| B7 j/k ignore the filter | low | patch | Steps through matches. |
+| B8 tabs overwrite each other's settings | low | reject | Cosmetic; needs merging. |
+| B9 Apache text could become one character | low | patch | Build fails instead. |
+| B10 notices list other platforms' crates | low | reject | Only libc is listed. |
+| B11 page wiring untested | medium | defer | Same as H21. |
+| B12 git can outlive a stopped server | low | defer | Its own process group. |
+| B13 single-letter keys cannot be turned off | low | defer | Accessibility setting not asked for. |
+| E1 'removed' said after switching comparison | low | patch | The choice is forgotten. |
+| E2 folders reopen | low | reject | Same as H17. |
+| E3 old comparison's diff stays under the new one | low | patch | Not kept. |
+| E4 abandoned requests | low | defer | Same as B4. |
+| E5 view or width change loses the place | low | patch | Scroll anchor. |
+| E6 symlink to submodule wording | low | reject | Same as H18. |
+| E7 sideways scroll not restored | low | reject | Cosmetic. |
+| V1 built page script never run | medium | defer | Needs a DOM or browser test. |
+| V2 reload keeping file and scroll untested in the page | medium | defer | Same tool needed; checked by hand. |
+| V3 stale retry wiring untested | medium | defer | Same. |
+| V4 markup not checked on the page side | medium | defer | Same; probed by hand in Chromium. |
+| V5 entrance script never run | medium | patch | Test added. |
+| V6 bundled differ not the one tested | medium | defer | Needs a bundle test. |
+| V7 too_large and submodule JSON unpinned | low | patch | Tests. |
+| V8 operation and head spellings unpinned | low | patch | Tests. |
+| V9 busy, timeout, failed unpinned | low | patch | Tests. |
+| V10 waiting limit untested | low | patch | Test. |
+| V11 key guard untested | low | patch | test/keys.test.ts. |
+| V12 no 50,000-file check | low | patch | Test added. |
+| I1 folder path tooltip showed the root | low | patch | Shows the opened folder. |
+| I2 untracked move marked U, not R | low | reject | Untracked is told apart; the row shows the old name. |
+| I3 conflicts show '!' not a state letter | false | reject | They are told apart. |
+| I4 'Changes only' is remembered | false | reject | All files is the first view. |
+| I5 names reach server HTML | false | reject | Escaped as text. |
+| I6 one policy addition | false | reject | Accepted by the plan. |
+| I7 no test runs the page wiring | medium | defer | Same as H21. |
+| F1 shown names could collide | low | patch | Backslashes doubled. |
+| F2 a hidden list tab can miss a click for good | low | defer | Only if the click opens no tab of its own. |
+| F3 submodule deinit or worktree repair needs branchpeek run again | low | defer | It does replace .git. |
+| T1 entrance tests failed on a busy machine | medium | patch | They assumed connection order; 12 passes under load after. |
 
 ## Design Notes
 
