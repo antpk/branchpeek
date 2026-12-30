@@ -17,17 +17,47 @@ import { loadWords, scanText } from "./private-check.ts";
 
 // One thing to scan. `lines` gives the real line number of each line of `text`
 // when they are not simply 1, 2, 3.
-type Piece = {
+type HistoryPiece = {
   text: string;
   path: string;
   commit?: string;
-  part: "content" | "link target" | "file name" | "message" | "identity";
+  part:
+    | "content"
+    | "link target"
+    | "file name"
+    | "message"
+    | "identity"
+    | "mergetag";
   who?: "author" | "committer";
   lines?: number[];
 };
 
+// Something a push publishes outside the history, such as a ref name. `label`
+// says where it is in findings, so it must never hold the text itself.
+export type PushedPiece = {
+  text: string;
+  part: "pushed name" | "tag message";
+  label: string;
+};
+
+type Piece =
+  | HistoryPiece
+  | (PushedPiece & {
+      path: "";
+      commit?: undefined;
+      who?: undefined;
+      lines?: undefined;
+    });
+
 export type ScanResult = { code: 0 | 1 | 2; output: string[] };
-export type ScanSettings = { rev?: string; gitleaks?: GitleaksSource };
+export type ScanSettings = {
+  rev?: string;
+  // Takes the place of `rev`: the history of all of them is scanned.
+  revs?: string[];
+  skipWorkingFiles?: boolean;
+  pushed?: PushedPiece[];
+  gitleaks?: GitleaksSource;
+};
 
 // gitleaks false positives, each limited to one rule in one file.
 const ALLOWED: { rule: string; path: string }[] = [];
@@ -35,7 +65,7 @@ const ALLOWED: { rule: string; path: string }[] = [];
 // These rules look at the file name, so those extensions are kept.
 const KEPT_EXTENSIONS = new Set([".yaml", ".yml", ".p12", ".pfx"]);
 
-function git(root: string, args: string[]): string {
+export function git(root: string, args: string[]): string {
   const result = spawnSync(
     "git",
     [
@@ -46,7 +76,13 @@ function git(root: string, args: string[]): string {
       "log.showRoot=true",
       ...args,
     ],
-    { cwd: root, encoding: "utf8", maxBuffer: 2 ** 30 },
+    {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 2 ** 30,
+      // A grafts file hides parents from git log, but push sends them.
+      env: { ...process.env, GIT_GRAFT_FILE: "/dev/null" },
+    },
   );
   // git's own message may quote a path or a name, so it is not passed on.
   if (result.status !== 0) {
@@ -92,14 +128,14 @@ function workingFiles(root: string): Piece[] {
   return pieces;
 }
 
-function commitDetails(root: string, rev: string): Piece[] {
+function commitDetails(root: string, revs: string[]): Piece[] {
   const fields = git(root, [
     "log",
     "-z",
     "--no-show-signature",
     "--encoding=UTF-8",
     "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%B",
-    rev,
+    ...revs,
   ]).split("\0");
   const pieces: Piece[] = [];
   for (let i = 0; i + 3 < fields.length; i += 4) {
@@ -115,6 +151,34 @@ function commitDetails(root: string, rev: string): Piece[] {
   return pieces;
 }
 
+// Merging a signed tag copies the tag, with its tagger and message, into a
+// header of the merge commit.
+function mergeTags(root: string, revs: string[]): Piece[] {
+  const commits = git(root, [
+    "log",
+    "-z",
+    "--no-show-signature",
+    "--no-abbrev-commit",
+    "--encoding=UTF-8",
+    "--pretty=raw",
+    ...revs,
+  ]).split("\0");
+  return commits.flatMap((raw) => {
+    const commit = /^commit ([0-9a-f]+)/.exec(raw)?.[1];
+    // The headers end at the first empty line; continuation lines start with
+    // a space.
+    const [headers = ""] = raw.split("\n\n");
+    return [...headers.matchAll(/^mergetag (.*(?:\n .*)*)/gm)].map(
+      ([, tag = ""]) => ({
+        text: tag.replaceAll("\n ", "\n"),
+        path: "",
+        commit,
+        part: "mergetag" as const,
+      }),
+    );
+  });
+}
+
 // A merge is compared with its first parent: that shows every line the merge
 // brought in or made up itself.
 const DIFF = [
@@ -125,13 +189,13 @@ const DIFF = [
   "--no-color",
 ];
 
-function changedPaths(root: string, rev: string): Piece[] {
+function changedPaths(root: string, revs: string[]): Piece[] {
   const tokens = git(root, [
     ...DIFF,
     "-z",
     "--name-only",
     "--format=%x01%H",
-    rev,
+    ...revs,
   ]).split("\0");
   const pieces: Piece[] = [];
   let commit = "";
@@ -168,7 +232,7 @@ function unquote(path: string): string {
     );
 }
 
-function addedLines(root: string, rev: string): Piece[] {
+function addedLines(root: string, revs: string[]): Piece[] {
   const patch = git(root, [
     ...DIFF,
     "--patch",
@@ -181,7 +245,7 @@ function addedLines(root: string, rev: string): Piece[] {
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--format=%x00%H",
-    rev,
+    ...revs,
   ]);
   const pieces: Piece[] = [];
   let commit = "";
@@ -301,10 +365,13 @@ function describe(hits: Hit[]): string[] {
       hidden.get(piece.path) ??
       (/\p{Cc}/u.test(piece.path) ? JSON.stringify(piece.path) : piece.path);
     const where = {
+      "pushed name": "label" in piece ? piece.label : "",
+      "tag message": "label" in piece ? `${piece.label}:${at}` : "",
       content: `${path}:${at}`,
       "link target": `${path} (link target):${at}`,
       "file name": `${path} (file name)`,
       message: `message:${at}`,
+      mergetag: `mergetag:${at}`,
       identity: `${piece.who} email or name`,
     }[piece.part];
     const commit = piece.commit ? `commit ${piece.commit.slice(0, 12)} ` : "";
@@ -324,6 +391,16 @@ function personalWords(root: string): string[] {
   return [...new Set([...loadWords(root), ...loadWords(dirname(common))])];
 }
 
+// The result of a scan that could not be done.
+export function failure(error: unknown): ScanResult {
+  // Other errors can carry paths or content in their message.
+  const reason =
+    error instanceof ScanError
+      ? error.message
+      : ((error as NodeJS.ErrnoException).code ?? (error as Error).name);
+  return { code: 2, output: [`scan: could not be done: ${reason}`] };
+}
+
 export async function scan(
   directory: string,
   settings: ScanSettings = {},
@@ -337,21 +414,27 @@ export async function scan(
     if (shallow.trim() !== "false") {
       throw new ScanError("shallow clone: the whole history is needed");
     }
-    const rev = git(root, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${settings.rev || "HEAD"}^{commit}`,
-    ]).trim();
+    const wanted = settings.revs ?? [settings.rev || "HEAD"];
+    const commits = wanted.map((rev) =>
+      git(root, [
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${rev}^{commit}`,
+      ]).trim(),
+    );
+    const revs = [...new Set(commits)];
     const binary = await ensureGitleaks(settings.gitleaks);
 
-    const files = workingFiles(root);
-    const details = commitDetails(root, rev);
-    const pieces = [
+    const files = settings.skipWorkingFiles ? [] : workingFiles(root);
+    const details = commitDetails(root, revs);
+    const pieces: Piece[] = [
+      ...(settings.pushed ?? []).map((p) => ({ ...p, path: "" as const })),
       ...files,
       ...details,
-      ...changedPaths(root, rev),
-      ...addedLines(root, rev),
+      ...mergeTags(root, revs),
+      ...changedPaths(root, revs),
+      ...addedLines(root, revs),
     ];
     const words = personalWords(root);
     const hits = [
@@ -365,19 +448,18 @@ export async function scan(
     const findings = describe(hits);
     const count = (part: Piece["part"], list: Piece[]) =>
       list.filter((piece) => piece.part === part).length;
-    const scanned = `${count("file name", files)} files, ${count("message", details)} commits, at ${rev.slice(0, 12)}, ${words.length} personal words`;
+    const fileCount = settings.skipWorkingFiles
+      ? ""
+      : `${count("file name", files)} files, `;
+    const at = revs.map((rev) => rev.slice(0, 12)).join(" ");
+    const scanned = `${fileCount}${count("message", details)} commits, at ${at}, ${words.length} personal words`;
     if (findings.length === 0) {
       return { code: 0, output: [`scan: clean (${scanned})`] };
     }
     const summary = `scan: ${findings.length} findings (${scanned})`;
     return { code: 1, output: [...findings, summary] };
   } catch (error) {
-    // Other errors can carry paths or content in their message.
-    const reason =
-      error instanceof ScanError
-        ? error.message
-        : ((error as NodeJS.ErrnoException).code ?? (error as Error).name);
-    return { code: 2, output: [`scan: could not be done: ${reason}`] };
+    return failure(error);
   }
 }
 
