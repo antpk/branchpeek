@@ -1,0 +1,216 @@
+//! Which page an address asks for, and the pages made here. Pure.
+
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use super::entrance::FolderId;
+use super::state::{Folders, Key, id_hex};
+
+/// What a request target asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Route<'a> {
+    Script,
+    Entrance,
+    List,
+    /// The folder address without its trailing slash, the folder page, and its
+    /// facts. The id is as sent.
+    Bare(&'a str),
+    Page(&'a str),
+    Facts(&'a str),
+    /// Nothing, or no right key.
+    Missing,
+}
+
+/// The route of a target, and whether the target holds the right key.
+pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    if path == "/main.js" {
+        return (Route::Script, false);
+    }
+    let after_slash = path.strip_prefix('/').unwrap_or(path);
+    let (candidate, rest) = match after_slash.split_once('/') {
+        Some((candidate, rest)) => (candidate, Some(rest)),
+        None => (after_slash, None),
+    };
+    if !key.matches(candidate.as_bytes()) {
+        return (Route::Missing, false);
+    }
+    let route = match rest {
+        Some("") => Route::List,
+        Some("open") => Route::Entrance,
+        Some(rest) => match rest.strip_prefix("f/").map(|f| f.split_once('/')) {
+            Some(Some((id, ""))) => Route::Page(id),
+            Some(Some((id, "facts"))) => Route::Facts(id),
+            Some(None) => Route::Bare(&rest[2..]),
+            _ => Route::Missing,
+        },
+        None => Route::Missing,
+    };
+    (route, true)
+}
+
+/// The id written as [`id_hex`] writes it, and only so.
+pub fn parse_id(text: &str) -> Option<FolderId> {
+    let id = FolderId::from_str_radix(text, 16).ok()?;
+    (id_hex(id) == text).then_some(id)
+}
+
+/// The path of one folder's own address.
+pub fn folder_address(key: &Key, id: FolderId) -> String {
+    format!("/{}/f/{}/", key.as_str(), id_hex(id))
+}
+
+/// The list of open folders, the `clicked` ones first in their order.
+pub fn list(key: &Key, folders: &Folders, clicked: &[FolderId]) -> String {
+    let mut others: Vec<(&Path, FolderId)> = folders
+        .iter()
+        .filter(|(id, _)| !clicked.contains(id))
+        .map(|(id, path)| (path, id))
+        .collect();
+    others.sort();
+    let top = clicked
+        .iter()
+        .filter_map(|&id| Some((folders.path(id)?, id, " (just clicked)")));
+    let items: String = top
+        .chain(others.into_iter().map(|(path, id)| (path, id, "")))
+        .map(|(path, id, note)| {
+            format!(
+                "<li><a href=\"{}\">{}</a>{note}</li>\n",
+                folder_address(key, id),
+                escape_html(&shown(path))
+            )
+        })
+        .collect();
+    let content = if items.is_empty() {
+        "<p>No folder is open. Run <code>branchpeek</code> in one, then reload.</p>\n".to_owned()
+    } else {
+        format!("<ul>\n{items}</ul>\n")
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>Branchpeek: open folders</title>\n</head>\n<body>\n\
+         <h1>Open folders</h1>\n{content}</body>\n</html>\n"
+    )
+}
+
+/// The facts of one folder, as JSON.
+pub fn facts(path: &Path) -> String {
+    format!("{{\"path\":{}}}", json_string(&shown(path)))
+}
+
+/// A path as text; bytes that are not UTF-8 are replaced.
+fn shown(path: &Path) -> String {
+    String::from_utf8_lossy(path.as_os_str().as_bytes()).into_owned()
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn json_string(text: &str) -> String {
+    let mut json = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => json.extend(['\\', c]),
+            '\0'..='\x1f' => json += &format!("\\u{:04x}", u32::from(c)),
+            _ => json.push(c),
+        }
+    }
+    json.push('"');
+    json
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::super::state::StateDir;
+    use super::*;
+
+    /// A temporary folder with a state folder and its key, removed when dropped.
+    struct Temp(std::path::PathBuf, Key);
+
+    impl Temp {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("bp-pages-{name}-{}", std::process::id()));
+            let key = StateDir::prepare(path.join("s")).unwrap().key().unwrap();
+            Self(fs::canonicalize(path).unwrap(), key)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn routes_need_the_key_except_the_script() {
+        let temp = Temp::new("route");
+        let key = &temp.1;
+        let k = key.as_str();
+        assert_eq!(route("/main.js?v=1", key), (Route::Script, false));
+        for (rest, expected) in [
+            ("/", Route::List),
+            ("/?a=/b", Route::List),
+            ("/open", Route::Entrance),
+            ("/open?x", Route::Entrance),
+            ("/f/ab", Route::Bare("ab")),
+            ("/f/ab/", Route::Page("ab")),
+            ("/f/ab/facts?x", Route::Facts("ab")),
+            ("", Route::Missing),
+            ("/open/", Route::Missing),
+            ("/f", Route::Missing),
+            ("/f/ab/other", Route::Missing),
+            ("/f/ab/facts/", Route::Missing),
+        ] {
+            let target = format!("/{k}{rest}");
+            assert_eq!(route(&target, key), (expected, true), "{rest}");
+        }
+        for target in ["/", "/open", "/x/open", "//open", "/main.js/"] {
+            assert_eq!(route(target, key), (Route::Missing, false), "{target}");
+        }
+    }
+
+    #[test]
+    fn ids_are_read_only_as_written() {
+        assert_eq!(parse_id(&id_hex(0xab)), Some(0xab));
+        for text in ["ab", "", &id_hex(0xab).to_uppercase(), &"g".repeat(32)] {
+            assert_eq!(parse_id(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn facts_are_escaped_json() {
+        assert_eq!(
+            facts(Path::new("/a \"b\"\\c\n\u{1}é")),
+            r#"{"path":"/a \"b\"\\c\u000a\u0001é"}"#
+        );
+    }
+
+    #[test]
+    fn the_list_escapes_paths_and_puts_clicks_on_top() {
+        let temp = Temp::new("list");
+        let key = &temp.1;
+        let mut folders = Folders::default();
+        assert!(list(key, &folders, &[]).contains("No folder is open"));
+
+        for name in ["a<&\"'>", "b", "c"] {
+            fs::create_dir(temp.0.join(name)).unwrap();
+        }
+        let a = folders.open(&temp.0.join("a<&\"'>")).unwrap();
+        let b = folders.open(&temp.0.join("b")).unwrap();
+        let c = folders.open(&temp.0.join("c")).unwrap();
+        let page = list(key, &folders, &[c, b]);
+        let at = |id| page.find(&folder_address(key, id)).unwrap();
+        assert!(at(c) < at(b) && at(b) < at(a));
+        assert_eq!(page.matches("<li>").count(), 3);
+        assert!(page.contains("/a&lt;&amp;&quot;&#39;&gt;</a>"));
+        assert!(page.contains("<title>"));
+    }
+}

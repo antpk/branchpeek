@@ -13,3 +13,6 @@
 - source_plan: `_bmad-output/plan-git-reader.md`
   summary: Nothing tells the caller that move pairing by similarity was cut off or failed.
   evidence: Past the limits, or on a failure, the entries stay deleted and new.
+- source_plan: `_bmad-output/plan-local-server.md`
+  summary: Part 4, when it reads files of an open folder, must check the folder is still the one opened (deleted, or replaced by a symlink since).
+  evidence: `Folders::open` canonicalizes once and nothing rechecks. Today only the path is served, so nothing is exposed yet.

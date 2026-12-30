@@ -1,0 +1,445 @@
+//! The local page server.
+//!
+//! # Control protocol
+//!
+//! The command talks to the server over the Unix socket in the state folder,
+//! one request per connection. Fields are separated by a NUL byte, with none at
+//! the end. The sender ends its request by shutting down its write side, and
+//! the reply ends when the server closes the connection.
+//!
+//! | Request            | Reply                                              |
+//! |--------------------|----------------------------------------------------|
+//! | `hello`            | `ok` NUL identity NUL port NUL key                 |
+//! | `open` NUL path    | `ok` NUL address, or `err` NUL message             |
+//! | `click` NUL path   | as `open`; also counts as a click for the entrance |
+//! | `list`             | `ok`, then NUL path for each open folder           |
+//! | `stop` NUL identity| `ok`, or `err` NUL message                         |
+//!
+//! The port is in decimal, the address is a whole `http://127.0.0.1:…/` URL,
+//! and paths are raw bytes, which must be absolute. The identity of `stop` may
+//! be empty (the request is then `stop` NUL); otherwise the server stops only
+//! if it is its own. After `ok` to `stop` the socket is gone and the process is
+//! exiting, but its lock and port may take a moment longer to be free.
+//! Anything else gets `err` NUL message. A request that is too long or too slow
+//! gets no reply.
+//!
+//! `hello`, `list` and `stop` must keep their form across builds, because a
+//! command of another build relies on them to replace this one.
+
+pub mod client;
+pub mod entrance;
+pub mod http;
+mod pages;
+pub mod state;
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use self::entrance::{Decision, Entrance, FolderId, Timing};
+use self::http::{Connection, ReadError, Response, Status};
+use self::pages::Route;
+use self::state::{Folders, Key, StateDir};
+
+/// The most connections served at once, on each of the two listeners.
+const MAX_CONNECTIONS: usize = 32;
+/// The time for reading a web request, and again for writing its response.
+const WEB_TIME: Duration = Duration::from_secs(5);
+/// The time for reading a control request, and again for writing its reply.
+const CONTROL_TIME: Duration = Duration::from_secs(2);
+const MAX_CONTROL: usize = 8 * 1024;
+/// How often a waiting tab is checked for having closed.
+const POLL: Duration = Duration::from_millis(100);
+const HTML: &str = "text/html; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
+
+/// How [`serve`] ended. A server that runs never returns: it ends with its
+/// process.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Another server holds the lock, so this one did nothing.
+    AlreadyRunning,
+}
+
+struct Shared {
+    key: Key,
+    identity: String,
+    port: u16,
+    socket: PathBuf,
+    start: Instant,
+    state: Mutex<State>,
+    /// Notified after any change to the entrance.
+    changed: Condvar,
+}
+
+struct State {
+    folders: Folders,
+    entrance: Entrance,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The entrance's clock. Read it only while holding the lock.
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+}
+
+/// Runs the server in the foreground on `127.0.0.1:port`, where 0 picks a free
+/// port. The `stop` request ends the process with status 0.
+///
+/// The process moves to `/` and loses every `GIT_*` environment variable.
+///
+/// # Safety
+///
+/// No other thread may be running, because the environment is changed.
+pub unsafe fn serve(port: u16) -> io::Result<Outcome> {
+    let timing = timing(std::env::var_os("BRANCHPEEK_ENTRANCE_MS").as_deref())?;
+    let state = StateDir::prepare(state::locate(|name| std::env::var_os(name))?)?;
+    // Held until the process ends.
+    let Some(_lock) = state.try_lock()? else {
+        return Ok(Outcome::AlreadyRunning);
+    };
+    let key = state.key()?;
+    let identity = state::program_identity()?;
+
+    // TCP first, so that an answering socket means the page is ready.
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "cannot listen on 127.0.0.1:{port}: {e}; \
+                 choose another port with --port or BRANCHPEEK_PORT"
+            ),
+        )
+    })?;
+    let port = web.local_addr()?.port();
+    let socket = state.socket_path();
+    match fs::remove_file(&socket) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let control = UnixListener::bind(&socket)?;
+
+    std::env::set_current_dir("/")?;
+    let git: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| name.as_bytes().starts_with(b"GIT_"))
+        .collect();
+    for name in git {
+        // SAFETY: the caller has started no other thread, and neither have we.
+        unsafe { std::env::remove_var(name) };
+    }
+
+    let shared = Arc::new(Shared {
+        key,
+        identity,
+        port,
+        socket,
+        start: Instant::now(),
+        state: Mutex::new(State {
+            folders: Folders::default(),
+            entrance: Entrance::new(timing),
+        }),
+        changed: Condvar::new(),
+    });
+    let for_web = Arc::clone(&shared);
+    thread::Builder::new().spawn(move || {
+        accept(|| Ok(web.accept()?.0), move |stream| page(&for_web, stream));
+    })?;
+    accept(
+        || Ok(control.accept()?.0),
+        move |stream| command(&shared, stream),
+    )
+}
+
+/// The entrance timing: the default, or `settle,lookback,wait` in milliseconds
+/// for tests.
+fn timing(value: Option<&OsStr>) -> io::Result<Timing> {
+    let Some(value) = value else {
+        return Ok(Timing::default());
+    };
+    let parts: Option<Vec<Duration>> = value.to_str().and_then(|value| {
+        value
+            .split(',')
+            .map(|part| part.parse().ok().map(Duration::from_millis))
+            .collect()
+    });
+    match parts.as_deref() {
+        Some(&[settle, lookback, wait]) => Ok(Timing {
+            settle,
+            lookback,
+            wait,
+        }),
+        _ => Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "BRANCHPEEK_ENTRANCE_MS must be settle,lookback,wait in milliseconds",
+        )),
+    }
+}
+
+/// Serves each connection on its own thread, and closes those over the cap.
+fn accept<S: Send + 'static>(
+    next: impl Fn() -> io::Result<S>,
+    serve: impl Fn(S) + Send + Sync + 'static,
+) -> ! {
+    let serve = Arc::new(serve);
+    // Each connection's thread holds one clone, dropped even if it panics.
+    let open = Arc::new(());
+    loop {
+        let Ok(stream) = next() else {
+            // Such as no free file descriptor: wait rather than spin.
+            thread::sleep(POLL);
+            continue;
+        };
+        if Arc::strong_count(&open) > MAX_CONNECTIONS {
+            continue;
+        }
+        let (serve, held) = (Arc::clone(&serve), Arc::clone(&open));
+        // A failure drops the stream, which is all there is to do.
+        let _ = thread::Builder::new().spawn(move || {
+            serve(stream);
+            drop(held);
+        });
+    }
+}
+
+/// One web connection.
+fn page(shared: &Shared, mut stream: TcpStream) {
+    let response = match http::read_request(&mut stream, WEB_TIME) {
+        Ok(request) => {
+            let (route, right_key) = pages::route(&request.target, &shared.key);
+            match http::check(&request, right_key) {
+                Err(http::Refusal::Forbidden) => Response::empty(Status::Forbidden),
+                Err(http::Refusal::Method) => Response::empty(Status::MethodNotAllowed),
+                Ok(()) if route == Route::Entrance => match enter(shared, &stream) {
+                    Some(response) => response,
+                    None => return,
+                },
+                Ok(()) => respond(shared, &route),
+            }
+        }
+        Err(ReadError::Bad) => Response::empty(Status::BadRequest),
+        Err(ReadError::Closed) => return,
+    };
+    if http::write_response(&mut stream, &response, WEB_TIME).is_ok() {
+        http::close(stream, WEB_TIME);
+    }
+}
+
+/// Every route but the entrance.
+fn respond(shared: &Shared, route: &Route) -> Response {
+    let found = |id: &str| -> Option<(FolderId, PathBuf)> {
+        let id = pages::parse_id(id)?;
+        Some((id, shared.lock().folders.path(id)?.to_owned()))
+    };
+    let response = match *route {
+        Route::Script => Some(Response::content(
+            "text/javascript; charset=utf-8",
+            crate::MAIN_JS,
+        )),
+        Route::List => Some(Response::content(
+            HTML,
+            pages::list(&shared.key, &shared.lock().folders, &[]),
+        )),
+        Route::Bare(id) => {
+            found(id).map(|(id, _)| Response::redirect(pages::folder_address(&shared.key, id)))
+        }
+        Route::Page(id) => found(id).map(|_| Response::content(HTML, crate::INDEX_HTML)),
+        Route::Facts(id) => {
+            found(id).map(|(_, path)| Response::content("application/json", pages::facts(&path)))
+        }
+        Route::Entrance | Route::Missing => return Response::empty(Status::NotFound),
+    };
+    response.unwrap_or_else(|| Response {
+        status: Status::NotFound,
+        ..Response::content(
+            TEXT,
+            "This folder is not open. Run `branchpeek` in that folder, then reload.\n",
+        )
+    })
+}
+
+/// Holds a new tab until the entrance decides. `None` if the tab closed.
+fn enter(shared: &Shared, stream: &TcpStream) -> Option<Response> {
+    let list = |state: &State, clicked: &[FolderId]| {
+        Response::content(HTML, pages::list(&shared.key, &state.folders, clicked))
+    };
+    let mut state = shared.lock();
+    let arrived = state.entrance.arrive(shared.now());
+    shared.changed.notify_all();
+    let tab = match arrived {
+        Ok(tab) => tab,
+        Err(clicked) => return Some(list(&state, &clicked)),
+    };
+    loop {
+        let now = shared.now();
+        let response = match state.entrance.evaluate(tab, now) {
+            Decision::Go(id) => Response::redirect(pages::folder_address(&shared.key, id)),
+            Decision::List(clicked) => list(&state, &clicked),
+            Decision::Wait(until) => {
+                let time = until.saturating_sub(now).min(POLL);
+                let (waited, _) = shared
+                    .changed
+                    .wait_timeout(state, time)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(waited);
+                // Checked after waking and before deciding, so that a closed
+                // tab does not take the click that woke it.
+                let open = still_open(stream);
+                state = shared.lock();
+                if !open {
+                    state.entrance.leave(tab);
+                    shared.changed.notify_all();
+                    return None;
+                }
+                continue;
+            }
+        };
+        shared.changed.notify_all();
+        return Some(response);
+    }
+}
+
+/// Whether the other side still waits, without blocking. Anything it sends after
+/// its request also ends the wait.
+fn still_open(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let peeked = stream.peek(&mut [0]);
+    stream.set_nonblocking(false).is_ok()
+        && matches!(peeked, Err(e) if e.kind() == ErrorKind::WouldBlock)
+}
+
+impl Connection for UnixStream {
+    fn limit(&mut self, time: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(time))?;
+        self.set_write_timeout(Some(time))
+    }
+}
+
+/// Reads a control request to its end, if it is short and quick enough.
+fn read_command(stream: &mut UnixStream) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + CONTROL_TIME;
+    let mut request = Vec::new();
+    let mut buffer = [0; 1024];
+    loop {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        stream.limit(left.max(Duration::from_millis(1))).ok()?;
+        match stream.read(&mut buffer) {
+            Ok(0) => return Some(request),
+            Ok(n) => request.extend_from_slice(&buffer[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+        if request.len() > MAX_CONTROL {
+            return None;
+        }
+    }
+}
+
+/// One control connection.
+fn command(shared: &Shared, mut stream: UnixStream) {
+    let Some(request) = read_command(&mut stream) else {
+        return;
+    };
+    let fields: Vec<&[u8]> = request.split(|&b| b == 0).collect();
+    let mut stop = false;
+    let reply = match fields[..] {
+        [b"hello"] => [
+            b"ok".as_slice(),
+            shared.identity.as_bytes(),
+            shared.port.to_string().as_bytes(),
+            shared.key.as_str().as_bytes(),
+        ]
+        .join(&0),
+        [verb @ (b"open" | b"click"), path] => {
+            match open(shared, Path::new(OsStr::from_bytes(path)), verb == b"click") {
+                Ok(address) => [b"ok".as_slice(), address.as_bytes()].join(&0),
+                Err(e) => error(&e.to_string()),
+            }
+        }
+        [b"list"] => {
+            let state = shared.lock();
+            let mut reply = b"ok".to_vec();
+            for (_, path) in state.folders.iter() {
+                reply.push(0);
+                reply.extend_from_slice(path.as_os_str().as_bytes());
+            }
+            reply
+        }
+        [b"stop", identity] => {
+            if identity.is_empty() || identity == shared.identity.as_bytes() {
+                stop = true;
+                // Gone before the reply, so no one finds a server that is leaving.
+                let _ = fs::remove_file(&shared.socket);
+                b"ok".to_vec()
+            } else {
+                error("not stopped: the server is another build")
+            }
+        }
+        _ => error("unknown request"),
+    };
+    if stream.limit(CONTROL_TIME).is_ok() {
+        let _ = stream.write_all(&reply);
+    }
+    if stop {
+        std::process::exit(0);
+    }
+}
+
+fn error(message: &str) -> Vec<u8> {
+    [b"err".as_slice(), message.as_bytes()].join(&0)
+}
+
+/// Opens a folder, counts the click if it is one, and gives its whole address.
+fn open(shared: &Shared, folder: &Path, click: bool) -> io::Result<String> {
+    if !folder.is_absolute() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("not an absolute path: {}", folder.display()),
+        ));
+    }
+    let mut state = shared.lock();
+    let id = state.folders.open(folder)?;
+    if click {
+        let now = shared.now();
+        state.entrance.click(id, now);
+        shared.changed.notify_all();
+    }
+    Ok(format!(
+        "http://127.0.0.1:{}{}",
+        shared.port,
+        pages::folder_address(&shared.key, id)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_entrance_timing_can_be_set() {
+        let set = timing(Some(OsStr::new("1,20,300"))).unwrap();
+        let ms = Duration::from_millis;
+        assert_eq!(
+            (set.settle, set.lookback, set.wait),
+            (ms(1), ms(20), ms(300))
+        );
+        assert_eq!(timing(None).unwrap().wait, Timing::default().wait);
+        for bad in ["", "1,2", "1,2,3,4", "1,2,x", "-1,2,3"] {
+            assert!(timing(Some(OsStr::new(bad))).is_err(), "{bad}");
+        }
+    }
+}
