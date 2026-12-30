@@ -164,15 +164,17 @@ function crateNotices(root: string): string[] {
 // The Rust standard library is linked into the program. It is offered under
 // either of two licences. The Apache one is read from a bundled package that
 // ships its full text, since a minimal toolchain may not carry it.
-function standardLibraryNotice(root: string): string {
+export function standardLibraryNotice(root: string): string {
   const apache = readFileSync(
     join(root, "node_modules/@pierre/diffs/LICENSE.md"),
     "utf8",
   );
+  const from = apache.indexOf("Apache License");
+  if (from < 0) throw new Error("no Apache licence text for the Rust library");
   return section("Rust standard library (MIT OR Apache-2.0)", [
     "Copyright (c) The Rust Project Contributors",
     MIT,
-    apache.slice(apache.indexOf("Apache License")),
+    apache.slice(from),
   ]);
 }
 

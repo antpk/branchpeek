@@ -32,6 +32,7 @@ const tree = setUpTree(
   element("tree-note"),
   settings.changesOnly,
   (chosen, empty) => void pane.showChosen(chosen, empty),
+  (previous, next) => pane.steps(previous, next),
 );
 const loading = element("loading");
 const problem = element("problem");
@@ -40,6 +41,17 @@ const problem = element("problem");
 let shownRoute: string | null = null;
 let shownFacts = "";
 let staleTries = 0;
+/** Why the list could not be read again, or nothing. */
+let listProblem = "";
+/** True while the banner is about a file and not the list. */
+let fileFailed = false;
+
+/** Says what is wrong with the list, or with nothing clears the banner. */
+function listSays(text: string): void {
+  listProblem = text;
+  fileFailed = false;
+  setText(problem, text);
+}
 
 const picker = setUpPicker(
   {
@@ -78,7 +90,7 @@ async function load(signal: AbortSignal): Promise<void> {
     const list = await getList(route, signal);
     if (signal.aborted) return;
     showWhere();
-    setText(problem, "");
+    listSays("");
     pane.compare(sideLabels(facts.head.kind, comparison));
     tree.load(list, route === shownRoute);
     shownRoute = route;
@@ -86,11 +98,11 @@ async function load(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     const { kind, message } = failureOf(error);
     if (keepShown(kind, shownRoute !== null && route === shownRoute)) {
-      setText(problem, `${message} What is shown may be out of date.`);
+      listSays(`${message} What is shown may be out of date.`);
       pane.outdated(message);
     } else {
       showWhere();
-      setText(problem, "");
+      listSays("");
       shownRoute = null;
       tree.clear();
       void pane.showChosen(null, message);
@@ -119,8 +131,10 @@ const pane: Pane = setUpPane(settings, {
   },
   read: () => {
     staleTries = 0;
+    if (fileFailed) listSays(listProblem);
   },
   failed: (message) => {
+    fileFailed = true;
     setText(problem, `${message} What is shown may be out of date.`);
   },
   reload: () => reload("manual"),
@@ -165,6 +179,7 @@ setUpKeys(filter, {
   toggleWhole: pane.toggleWhole,
   toggleWrap: pane.toggleWrap,
   toggleHelp: () => element("keys-help").togglePopover(),
+  helpOpen: () => element("keys-help").matches(":popover-open"),
 });
 
 element("reload").addEventListener("click", () => reload("manual"));

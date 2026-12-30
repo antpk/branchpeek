@@ -57,13 +57,16 @@ export function pickChange(
 
 /**
  * The changed file after or before `current`, which need not be a changed one.
- * `changed` is in tree order; there is no going round from an end.
+ * `changed` is in tree order; there is no going round from an end. With
+ * `matches`, only the files in it count.
  */
 export function stepPath(
   changed: readonly string[],
   current: string | null,
   direction: Direction,
+  matches: ReadonlySet<string> | null = null,
 ): string | null {
+  if (matches) changed = changed.filter((path) => matches.has(path));
   if (current === null) {
     return (direction > 0 ? changed[0] : changed.at(-1)) ?? null;
   }

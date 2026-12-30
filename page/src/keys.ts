@@ -13,11 +13,15 @@ export type Actions = {
   toggleWhole(): void;
   toggleWrap(): void;
   toggleHelp(): void;
+  /** Whether the list of keys is open: then only `?` and Escape act. */
+  helpOpen(): boolean;
 };
 
 export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Escape is left to the browser, which closes the list.
+    if (event.key !== "?" && actions.helpOpen()) return;
     // Inside the tree, the event's target is the tree's host.
     const from = event.composedPath()[0];
     const typing =

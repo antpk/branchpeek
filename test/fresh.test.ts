@@ -58,6 +58,29 @@ test("loads run one at a time, and automatic ones keep apart", async () => {
   assert.equal(loads.length, 4);
 });
 
+test("an automatic load during an old one is not lost", async () => {
+  let time = 0;
+  const ends: (() => void)[] = [];
+  const run = createRunner(
+    () => new Promise<void>((end) => ends.push(end)),
+    () => time,
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  run("manual");
+  time = 5000;
+  // Coming back gives two events; one more load for both.
+  run("auto");
+  run("auto");
+  ends[0]?.();
+  await settle();
+  assert.equal(ends.length, 2);
+  run("auto");
+  ends[1]?.();
+  await settle();
+  assert.equal(ends.length, 2);
+});
+
 const target = (name: string, ref: string): Target => ({
   name,
   ref,

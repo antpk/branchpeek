@@ -58,6 +58,8 @@ export type Pane = {
   outdated(why: string): void;
   /** Goes to the next or previous change, going on to other files. */
   change(direction: Direction): void;
+  /** Whether there is a changed file before and after the chosen one. */
+  steps(previous: boolean, next: boolean): void;
   cycleView(): void;
   toggleWhole(): void;
   toggleWrap(): void;
@@ -158,7 +160,8 @@ export function setUpPane(
   // True while the message says why a file could not be read.
   let errored = false;
   let loading = false;
-  let shownPath: string | null = null;
+  // The chosen file: a deleted one and a new one can share a path.
+  let shownFile: string | null = null;
   let shown: { view: FileView; conflicted: boolean } | null = null;
   let changes: Change[] = [];
   let id = "";
@@ -204,7 +207,11 @@ export function setUpPane(
   };
 
   const redraw = () => {
+    // Lines move and change height: stay at the same line, not the same pixel.
+    const anchor = viewer.captureScrollAnchor();
     viewer.setOptions(options());
+    viewer.render(true);
+    viewer.scrollToAnchor(anchor, "instant");
     viewer.render(true);
     last = null;
     drawSides();
@@ -232,6 +239,12 @@ export function setUpPane(
     whole.setAttribute("aria-pressed", String(expanded));
   };
 
+  const steps = (previous: boolean, next: boolean) => {
+    // Not `disabled`: a button that has the focus would lose it.
+    buttons.previousFile.setAttribute("aria-disabled", String(!previous));
+    buttons.nextFile.setAttribute("aria-disabled", String(!next));
+  };
+
   const header = (chosen: Chosen | null) => {
     head.hidden = chosen === null;
     if (!chosen) return;
@@ -249,15 +262,13 @@ export function setUpPane(
     setText(position, place);
     position.title =
       chosen.at < 0 ? count : `${chosen.at + 1} of ${count} files`;
-    // Not `disabled`: a button that has the focus would lose it.
-    buttons.previousFile.setAttribute(
-      "aria-disabled",
-      String(!chosen.previous),
-    );
-    buttons.nextFile.setAttribute("aria-disabled", String(!chosen.next));
+    steps(chosen.previous, chosen.next);
   };
 
   const clear = () => {
+    // Hiding the code would drop the focus it has, or has inside it.
+    const focused = code.contains(document.activeElement);
+    if (focused) code.focus({ preventScroll: true });
     viewer.setItems([]);
     viewer.render(true);
     changes = [];
@@ -265,7 +276,7 @@ export function setUpPane(
     shown = null;
     drawnView = null;
     drawSides();
-    code.hidden = true;
+    code.hidden = !focused;
     note.textContent = "";
     drawnNote = "";
     showWholeButton(false);
@@ -417,15 +428,16 @@ export function setUpPane(
     asking?.abort();
     header(chosen);
     if (!chosen) {
-      shownPath = null;
+      shownFile = null;
       loading = false;
       clear();
       say(empty);
       return;
     }
     const { entry } = chosen;
-    if (entry.path !== shownPath) {
-      shownPath = entry.path;
+    const file = `${entry.state === "deleted"} ${entry.path}`;
+    if (file !== shownFile) {
+      shownFile = file;
       landing = nextLanding;
       expanded = false;
       clear();
@@ -477,7 +489,12 @@ export function setUpPane(
         }
         clear();
         say(KEEPS_CHANGING, true);
-      } else if (shown && failure.kind !== "repository") {
+      } else if (
+        shown &&
+        failure.kind !== "repository" &&
+        // Not another comparison's lines under this one's list.
+        JSON.stringify(drawnLabels) === JSON.stringify(named)
+      ) {
         mark(OUTDATED);
         actions.failed(failure.message);
       } else {
@@ -518,11 +535,7 @@ export function setUpPane(
     if (wrap.hidden) return;
     settings.wrap = !wrapping();
     actions.save();
-    // Lines change height: stay at the same line, not the same pixel.
-    const anchor = viewer.captureScrollAnchor();
     redraw();
-    viewer.scrollToAnchor(anchor, "instant");
-    viewer.render(true);
   };
 
   // The arrows, for the lines' columns: the component keeps two in step when
@@ -562,6 +575,7 @@ export function setUpPane(
       }
     },
     change,
+    steps,
     cycleView: () => setView(nextView(settings.view)),
     toggleWhole,
     toggleWrap,

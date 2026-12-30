@@ -37,6 +37,7 @@ export function setUpTree(
   note: HTMLElement,
   changesOnly: boolean,
   chose: (chosen: Chosen | null, empty: string) => void,
+  stepsChanged: (previous: boolean, next: boolean) => void,
 ): Shown {
   let tree: FileTree | null = null;
   let built: Tree | null = null;
@@ -53,6 +54,15 @@ export function setUpTree(
     return number === undefined ? undefined : list?.files[number];
   };
 
+  /** The next or previous changed file that the filter leaves. */
+  const beside = (path: string | null, direction: Direction) =>
+    stepPath(
+      built?.changedPaths ?? [],
+      path,
+      direction,
+      filter === "" || !tree ? null : new Set(tree.getSearchMatchingPaths()),
+    );
+
   const choose = (path: string | null, gone: string | null = null) => {
     chosenPath = path;
     const number = path === null ? undefined : built?.indexOf.get(path);
@@ -67,7 +77,7 @@ export function setUpTree(
       return;
     }
     wanted = { path: entry.path, deleted: entry.state === "deleted" };
-    const { changed, changedPaths } = built as Tree;
+    const { changed } = built as Tree;
     chose(
       {
         snapshot: (list as List).snapshot,
@@ -75,8 +85,8 @@ export function setUpTree(
         entry,
         at: changed.indexOf(number),
         changed: changed.length,
-        previous: stepPath(changedPaths, path, -1) !== null,
-        next: stepPath(changedPaths, path, 1) !== null,
+        previous: beside(path, -1) !== null,
+        next: beside(path, 1) !== null,
       },
       "",
     );
@@ -207,6 +217,8 @@ export function setUpTree(
       if (!same) built = buildTree(next.files);
       const made = built as Tree;
       const found = wanted === null ? null : findFile(next.files, wanted);
+      // Another comparison without the file: it was not removed from it.
+      if (!again && found === null) wanted = null;
       const gone =
         again && wanted !== null && found === null ? wanted.path : null;
       const path =
@@ -259,6 +271,12 @@ export function setUpTree(
       filter = text.trim();
       tree?.setSearch(filter || null);
       summary();
+      if (chosenPath !== null) {
+        stepsChanged(
+          beside(chosenPath, -1) !== null,
+          beside(chosenPath, 1) !== null,
+        );
+      }
     },
     chooseMatch() {
       if (!tree || filter === "") return;
@@ -272,8 +290,7 @@ export function setUpTree(
       }
     },
     step(direction) {
-      if (!built) return false;
-      const path = stepPath(built.changedPaths, chosenPath, direction);
+      const path = beside(chosenPath, direction);
       if (path === null) return false;
       choose(path);
       select();

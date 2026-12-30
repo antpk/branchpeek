@@ -16,8 +16,8 @@ interface Answer {
 }
 
 // Relative, so it keeps the key of this page's address.
-async function ask(path: string): Promise<Answer> {
-  const response = await fetch(path, { cache: "no-store" });
+async function ask(path: string, signal?: AbortSignal): Promise<Answer> {
+  const response = await fetch(path, { cache: "no-store", signal });
   if (!response.ok) throw new Error(`${response.status}`);
   return (await response.json()) as Answer;
 }
@@ -72,13 +72,43 @@ function show(folders: Folder[]): void {
   document.body.replaceChildren(element("h1", "Open folders"), content);
 }
 
+/** How long after the first ask a tab still asks for a click, in milliseconds. */
+const LISTENING = 60_000;
+
+/**
+ * One answer, which may move this tab. Each ask holds a connection, and a
+ * browser has few for all tabs: a hidden tab gives its own up until seen again.
+ * If it fails, the list stays.
+ */
+function listen(since: number | undefined): void {
+  const until = Date.now() + LISTENING;
+  let asking: AbortController | null = null;
+  let over = false;
+  const turn = () => {
+    if (document.visibilityState === "hidden") {
+      asking?.abort();
+      asking = null;
+    } else if (!asking && !over && Date.now() < until) {
+      const mine = new AbortController();
+      asking = mine;
+      ask(`listen/${since}`, mine.signal)
+        .then(went)
+        .catch(() => {})
+        .finally(() => {
+          if (!mine.signal.aborted) over = true;
+        });
+    }
+  };
+  document.addEventListener("visibilitychange", turn);
+  turn();
+}
+
 async function enter(): Promise<void> {
   const answer = await ask("enter");
   if (went(answer)) return;
   show(answer.list ?? []);
-  // Once: a click that comes late still moves this tab. If it fails, the list
-  // stays.
-  went(await ask(`listen/${answer.since}`).catch(() => ({})));
+  // A click that comes late still moves this tab.
+  listen(answer.since);
 }
 
 enter().catch(() => {

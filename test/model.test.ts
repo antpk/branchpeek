@@ -308,3 +308,17 @@ test("the tree's style hides the part that a row marks as the old name", () => {
   );
   assert.ok(style.includes(`[style*="${marker}"]`), marker);
 });
+
+test("a very large list becomes a tree in time", () => {
+  const list = Array.from({ length: 50_000 }, (_, i) => {
+    const path = `folder${i % 100}/part${i % 7}/file${i}.txt`;
+    return i % 2 === 0 ? [path, "M"] : path;
+  });
+  const parsed = files(...list);
+  const started = performance.now();
+  const tree = buildTree(parsed);
+  // Generous: it is far faster, unless it grows with the square of the list.
+  assert.ok(performance.now() - started < 10_000);
+  assert.equal(tree.paths.length, 50_000);
+  assert.equal(tree.changedPaths.length, 25_000);
+});

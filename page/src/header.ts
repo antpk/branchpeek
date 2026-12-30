@@ -25,7 +25,7 @@ export function showHeader(
 ): void {
   const { kind, name } = facts.head;
   repository.textContent = facts.name;
-  repository.title = facts.root;
+  repository.title = facts.folder;
   branch.textContent =
     kind === "detached" ? `detached at ${name.slice(0, 7)}` : name;
   branch.title = name;

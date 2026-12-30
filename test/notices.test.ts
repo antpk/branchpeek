@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { grammarNotices, packageNotice } from "../scripts/notices.ts";
+import {
+  grammarNotices,
+  packageNotice,
+  standardLibraryNotice,
+} from "../scripts/notices.ts";
 
 test("a package with no licence text stops the build", () => {
   const folder = mkdtempSync(join(tmpdir(), "bp-notices-"));
@@ -30,4 +34,16 @@ test("only the bundled grammars' notices are kept", () => {
   assert.match(notice, /Files: +yaml\.json/);
   assert.doesNotMatch(notice, /Second|Intro/);
   assert.throws(() => grammarNotices(["four"], collected), /grammar four/);
+});
+
+test("an Apache licence that is not there stops the build", () => {
+  const root = mkdtempSync(join(tmpdir(), "bp-notices-"));
+  try {
+    const folder = join(root, "node_modules/@pierre/diffs");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "LICENSE.md"), "Sample licence\n");
+    assert.throws(() => standardLibraryNotice(root), /no Apache licence/);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
 });

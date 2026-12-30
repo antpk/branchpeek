@@ -44,7 +44,9 @@ export function createRunner(
       running?.abort();
       run();
     } else if (running) {
-      if (reason === "manual") again = true;
+      // The tab's two events on coming back arrive together: one load is
+      // enough. One that started earlier may have read old files.
+      if (reason === "manual" || now() - started >= AUTO_GAP) again = true;
     } else if (reason === "manual" || now() - started >= AUTO_GAP) {
       run();
     }

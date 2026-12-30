@@ -107,3 +107,11 @@ test("the page's copy of the theme colours is the theme's", async () => {
     }
   }
 });
+
+test("with a filter, files are stepped through among the matches", () => {
+  const changed = ["a", "b", "c"];
+  const matches = new Set(["c"]);
+  assert.equal(stepPath(changed, "a", 1, matches), "c");
+  assert.equal(stepPath(changed, "c", -1, matches), null);
+  assert.equal(stepPath(changed, null, 1, matches), "c");
+});
