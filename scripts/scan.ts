@@ -21,7 +21,13 @@ type HistoryPiece = {
   text: string;
   path: string;
   commit?: string;
-  part: "content" | "link target" | "file name" | "message" | "identity";
+  part:
+    | "content"
+    | "link target"
+    | "file name"
+    | "message"
+    | "identity"
+    | "mergetag";
   who?: "author" | "committer";
   lines?: number[];
 };
@@ -70,7 +76,13 @@ export function git(root: string, args: string[]): string {
       "log.showRoot=true",
       ...args,
     ],
-    { cwd: root, encoding: "utf8", maxBuffer: 2 ** 30 },
+    {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 2 ** 30,
+      // A grafts file hides parents from git log, but push sends them.
+      env: { ...process.env, GIT_GRAFT_FILE: "/dev/null" },
+    },
   );
   // git's own message may quote a path or a name, so it is not passed on.
   if (result.status !== 0) {
@@ -137,6 +149,34 @@ function commitDetails(root: string, revs: string[]): Piece[] {
     );
   }
   return pieces;
+}
+
+// Merging a signed tag copies the tag, with its tagger and message, into a
+// header of the merge commit.
+function mergeTags(root: string, revs: string[]): Piece[] {
+  const commits = git(root, [
+    "log",
+    "-z",
+    "--no-show-signature",
+    "--no-abbrev-commit",
+    "--encoding=UTF-8",
+    "--pretty=raw",
+    ...revs,
+  ]).split("\0");
+  return commits.flatMap((raw) => {
+    const commit = /^commit ([0-9a-f]+)/.exec(raw)?.[1];
+    // The headers end at the first empty line; continuation lines start with
+    // a space.
+    const [headers = ""] = raw.split("\n\n");
+    return [...headers.matchAll(/^mergetag (.*(?:\n .*)*)/gm)].map(
+      ([, tag = ""]) => ({
+        text: tag.replaceAll("\n ", "\n"),
+        path: "",
+        commit,
+        part: "mergetag" as const,
+      }),
+    );
+  });
 }
 
 // A merge is compared with its first parent: that shows every line the merge
@@ -331,6 +371,7 @@ function describe(hits: Hit[]): string[] {
       "link target": `${path} (link target):${at}`,
       "file name": `${path} (file name)`,
       message: `message:${at}`,
+      mergetag: `mergetag:${at}`,
       identity: `${piece.who} email or name`,
     }[piece.part];
     const commit = piece.commit ? `commit ${piece.commit.slice(0, 12)} ` : "";
@@ -391,6 +432,7 @@ export async function scan(
       ...(settings.pushed ?? []).map((p) => ({ ...p, path: "" as const })),
       ...files,
       ...details,
+      ...mergeTags(root, revs),
       ...changedPaths(root, revs),
       ...addedLines(root, revs),
     ];

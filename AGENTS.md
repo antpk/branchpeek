@@ -24,7 +24,7 @@ A read-only page that shows what a branch changes. Rust for the git reader, serv
 
 - On: `git config --local core.hooksPath .githooks`. Off: `git config --local --unset core.hooksPath`.
 - It needs `npm ci --ignore-scripts` run in the worktree you push from.
-- Not covered: a worktree on a branch without `.githooks` pushes unscanned (the relative path resolves per worktree), `git push --no-verify` skips the hook, and text you write on GitHub (PR titles, descriptions, comments) is never scanned.
+- Not covered: a worktree on a branch without `.githooks` pushes unscanned (the relative path resolves per worktree), `git push --no-verify` skips the hook, a push run from inside `.git` or with `--git-dir` from another folder does not find the relative hooks path and is unscanned, and text you write on GitHub (PR titles, descriptions, comments) is never scanned.
 
 ## Where things are
 

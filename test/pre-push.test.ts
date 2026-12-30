@@ -104,12 +104,12 @@ const remoteRefs = (remote: string) =>
 
 function assertStopped(
   { root, remote }: { root: string; remote: string },
-  refspec: string,
+  refspec: string | string[],
   expected: (string | RegExp)[],
   values: string[] = [],
 ) {
   const before = remoteRefs(remote);
-  const { status, output } = push(root, refspec);
+  const { status, output } = push(root, ...[refspec].flat());
   assert.notEqual(status, 0, output);
   assert.match(output, /push stopped/);
   for (const line of expected) {
@@ -164,9 +164,34 @@ test("history of a branch that is not checked out is scanned", () => {
   );
   // One bad ref among several stops the whole push.
   git(root, "branch", "clean");
-  const { status } = push(root, "clean", "side");
-  assert.notEqual(status, 0);
-  assert.equal(remoteRefs(repo.remote), "");
+  assertStopped(repo, ["clean", "side"], [`commit ${id} notes.txt:1`]);
+});
+
+test("a bad ref that git lists first stops the push", () => {
+  const repo = repository();
+  const secret = token();
+  // git keeps the order of new refs, which "push line 1" confirms.
+  assertStopped(
+    repo,
+    [`main:refs/heads/${secret}`, "main:refs/heads/zzz"],
+    ["github-pat  ref name on push line 1"],
+    [secret],
+  );
+});
+
+test("a deletion does not let an update with it through", () => {
+  const repo = repository();
+  const { root } = repo;
+  assertPushed(root, "main:other");
+  const secret = token();
+  git(root, "switch", "-c", "side");
+  const id = commit(root, "notes.txt", secret);
+  assertStopped(
+    repo,
+    [":other", "side"],
+    [`github-pat  commit ${id} notes.txt:1`],
+    [secret],
+  );
 });
 
 test("the name a ref gets on the remote is scanned, not printed", () => {
@@ -256,6 +281,9 @@ test("a linked worktree is scanned", () => {
   const { folder, root, remote } = repository();
   const linked = join(folder, "linked");
   git(root, "worktree", "add", "-b", "linked", linked);
+  assertStopped({ root: linked, remote }, "linked", [
+    "run: npm ci --ignore-scripts",
+  ]);
   link(linked);
   const secret = token();
   const id = commit(linked, "notes.txt", secret);
