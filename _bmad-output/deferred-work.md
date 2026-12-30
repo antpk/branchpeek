@@ -1,3 +1,3 @@
 - source_plan: `_bmad-output/plan-project-setup.md`
-  summary: Nothing checks for secrets or private details before a push; decide on a git pre-push and commit-msg hook, and GitHub push protection.
-  evidence: The scan runs only in `npm run check` and in CI, and CI on a public repository sees content after it is published.
+  summary: A git pre-push hook now runs the scan (done for pre-push). Remaining: no commit-msg hook; the hook is opt-in per clone, `--no-verify` skips it, and a worktree on a branch without `.githooks` pushes unscanned.
+  evidence: `.githooks/pre-push` and `test/pre-push.test.ts`. GitHub secret scanning and push protection are already on.

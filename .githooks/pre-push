@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stops a push that would publish a secret or a private detail.
+# Turn on: git config --local core.hooksPath .githooks
+stop() {
+  echo "pre-push: push stopped: $1" >&2
+  exit 1
+}
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) ||
+  stop "cannot find the repository files"
+[ -f "$root/node_modules/.package-lock.json" ] ||
+  stop "dependencies are missing in $root, run: npm ci --ignore-scripts"
+command -v node >/dev/null 2>&1 ||
+  stop "node was not found, install the version in .node-version"
+
+# git's lines on stdin pass straight through.
+exec node "$root/scripts/pre-push.ts"
