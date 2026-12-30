@@ -1,5 +1,6 @@
 //! Reads a repository by running the installed `git`, changing nothing.
 
+mod list;
 mod path;
 mod run;
 
@@ -9,6 +10,7 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+pub use list::{Entry, Kind, State};
 pub use path::RepoPath;
 use run::{Git, Output};
 
@@ -163,12 +165,11 @@ impl Repository {
 
         // `core.worktree` can name any folder. Accept the root only if git,
         // started there, finds this same repository.
-        let mut git = Git::new(&root);
+        let git = Git::new(&root);
         let back = git.output(&["rev-parse", "--absolute-git-dir"], None, &[])?;
         if back.code != 0 || path_from(back).canonicalize()? != git_dir.canonicalize()? {
             return Err(Error::ForeignWorkTree);
         }
-        git.disable_filters()?;
         Ok(Repository { git, root, git_dir })
     }
 
@@ -236,6 +237,15 @@ impl Repository {
             1 => Err(Error::UnrelatedHistories),
             _ => Err(base.error()),
         }
+    }
+
+    /// Git for an operation that reads working files, with every filter now
+    /// configured switched off. Settings can change while a repository is
+    /// open, so call this afresh for each such operation.
+    fn working_git(&self) -> Result<Git, Error> {
+        let mut git = self.git.clone();
+        git.disable_filters()?;
+        Ok(git)
     }
 
     /// `None` when HEAD's branch has no commit yet.

@@ -25,7 +25,7 @@ const CONFIG: [(&str, &str); 5] = [
     ("core.safecrlf", "false"),
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Git {
     dir: PathBuf,
     /// Settings that switch off the filters found by [`Git::disable_filters`].
