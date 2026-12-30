@@ -11,6 +11,7 @@ export type Actions = {
   file(direction: 1 | -1): void;
   cycleView(): void;
   toggleWhole(): void;
+  toggleWrap(): void;
   toggleHelp(): void;
 };
 
@@ -41,6 +42,7 @@ export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
       k: () => actions.file(-1),
       u: actions.cycleView,
       e: actions.toggleWhole,
+      w: actions.toggleWrap,
       "?": actions.toggleHelp,
     }[event.key];
     if (!action) return;

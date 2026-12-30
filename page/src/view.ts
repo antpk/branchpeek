@@ -129,10 +129,18 @@ export function buildTree(files: Entry[]): Tree {
   };
 }
 
+/**
+ * Marks the part that a narrow tree leaves out. A decoration's part can only
+ * be given a colour, so the mark is a colour that falls back to the usual one.
+ */
+const OLD_NAME = "var(--old-name, inherit)";
+
 /** The text after a file's name in the tree. */
-export function rowDecoration(
-  entry: Entry,
-): { text: string; title: string } | null {
+export function rowDecoration(entry: Entry): {
+  text: string;
+  title: string;
+  parts?: { text: string; color?: string }[];
+} | null {
   const text: string[] = [];
   const title: string[] = [];
   if (entry.conflicted) {
@@ -147,9 +155,12 @@ export function rowDecoration(
     text.push(`← ${same ? `${parts.at(-2) ?? "top"}/` : old}`);
     title.push(`Moved from ${entry.oldPath}`);
   }
-  return text.length === 0
-    ? null
-    : { text: text.join(" · "), title: title.join(". ") };
+  if (text.length === 0) return null;
+  const made = { text: text.join(" · "), title: title.join(". ") };
+  if (entry.oldPath === null) return made;
+  const old = made.text.slice(entry.conflicted ? "conflict".length : 0);
+  const kept = entry.conflicted ? [{ text: "conflict" }] : [];
+  return { ...made, parts: [...kept, { text: old, color: OLD_NAME }] };
 }
 
 export function stateWord(entry: Entry): string {

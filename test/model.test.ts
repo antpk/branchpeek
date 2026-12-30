@@ -172,6 +172,10 @@ test("row decorations and state words", () => {
   assert.deepEqual(rowDecoration(entry(["d/new", "Rc", "d/old"])), {
     text: "conflict · ← old",
     title: "Conflicted. Moved from d/old",
+    parts: [
+      { text: "conflict" },
+      { text: " · ← old", color: "var(--old-name, inherit)" },
+    ],
   });
   assert.equal(rowDecoration(entry(["b/n", "R", "a/n"]))?.text, "← a/");
   assert.equal(stateWord(entry(["a", "Nu"])), "New, untracked");

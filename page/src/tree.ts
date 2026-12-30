@@ -124,6 +124,18 @@ export function setUpTree(
     if (reveal) tree.scrollToPath(chosenPath, { offset: "center" });
   };
 
+  // The old name's tooltip, on the whole row: a narrow tree has no old name to
+  // point at. A row cannot be given a title when it is drawn, only here.
+  const titleRow = (event: Event) => {
+    const row = (event.target as Element).closest<HTMLElement>(
+      '[data-type="item"]',
+    );
+    if (!row) return;
+    const { movedFrom } = row.dataset;
+    if (movedFrom !== undefined) row.title = `Moved from ${movedFrom}`;
+    else row.removeAttribute("title");
+  };
+
   const create = () => {
     const made = new FileTree({
       paths: paths(),
@@ -138,10 +150,14 @@ export function setUpTree(
         const entry = item.kind === "file" ? entryAt(item.path) : undefined;
         return entry ? rowDecoration(entry) : null;
       },
-      getRowAttributes: (row) =>
-        row.kind === "file" && entryAt(row.path)?.conflicted
-          ? { "data-conflicted": "true" }
-          : null,
+      getRowAttributes: (row) => {
+        const entry = row.kind === "file" ? entryAt(row.path) : undefined;
+        if (!entry) return null;
+        return {
+          "data-conflicted": entry.conflicted ? "true" : undefined,
+          "data-moved-from": entry.oldPath ?? undefined,
+        };
+      },
       onSelectionChange: (selected) => {
         // A folder is not a file, so the chosen file stays.
         const path = selected.findLast((p) => built?.indexOf.has(p));
@@ -152,7 +168,10 @@ export function setUpTree(
     });
     made.render({ containerWrapper: container });
     const shadow = made.getFileTreeContainer()?.shadowRoot;
-    if (shadow) addMarks(shadow);
+    if (shadow) {
+      addMarks(shadow);
+      shadow.addEventListener("mouseover", titleRow);
+    }
     return made;
   };
 

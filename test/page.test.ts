@@ -68,6 +68,7 @@ test("stored settings that are missing or garbage give the defaults", () => {
     hidden: false,
     changesOnly: false,
     view: "auto",
+    wrap: null,
   };
   for (const text of [null, "", "{", "null", "7", '"a"', "[]"]) {
     assert.deepEqual(parseSettings(text), defaults, String(text));
@@ -76,11 +77,13 @@ test("stored settings that are missing or garbage give the defaults", () => {
     parseSettings('{"width":"300","hidden":1,"changesOnly":"yes"}'),
     defaults,
   );
+  assert.equal(parseSettings('{"wrap":false}').wrap, false);
+  assert.equal(parseSettings('{"wrap":"yes"}').wrap, null);
   assert.deepEqual(
     parseSettings(
       '{"width":300,"hidden":true,"changesOnly":true,"view":"split"}',
     ),
-    { width: 300, hidden: true, changesOnly: true, view: "split" },
+    { width: 300, hidden: true, changesOnly: true, view: "split", wrap: null },
   );
 });
 

@@ -11,6 +11,11 @@ const MARKS = `
 }
 [data-item-section="decoration"] { color: var(--trees-fg-muted); }
 [data-conflicted] > [data-item-section="decoration"] { color: var(--conflict-color); }
+/* In a narrow panel an old name would be cut at its start; the file header
+   shows the whole old path. The query is on #panel, outside the shadow root. */
+@container tree-panel (width < 300px) {
+  [data-item-section="decoration"] [style*="--old-name"] { display: none; }
+}
 `;
 
 export function addMarks(shadow: ShadowRoot): void {

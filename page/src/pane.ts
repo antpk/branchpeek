@@ -22,6 +22,7 @@ import {
 import { languageFor } from "./highlight.ts";
 import type { Entry } from "./model.ts";
 import { THEMES } from "./setup.ts";
+import { headings, type Labels } from "./sides.ts";
 import { setText } from "./text.ts";
 import { describeFile, type FileView, stateWord } from "./view.ts";
 
@@ -41,6 +42,8 @@ export type Chosen = {
 const COLOUR_LINES = 10_000;
 /** The longest a comparison may take, in milliseconds. */
 const COMPARE_TIME = 2000;
+/** How far an arrow key scrolls long lines, in pixels. */
+const SIDEWAYS = 60;
 
 export type Pane = {
   /**
@@ -57,6 +60,9 @@ export type Pane = {
   change(direction: Direction): void;
   cycleView(): void;
   toggleWhole(): void;
+  toggleWrap(): void;
+  /** What the two sides of the files shown from now on are. */
+  compare(labels: Labels): void;
 };
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -86,7 +92,7 @@ function sameView(a: FileView, b: FileView): boolean {
 }
 
 export function setUpPane(
-  settings: { view: ViewChoice },
+  settings: { view: ViewChoice; wrap: boolean | null },
   actions: {
     stepFile(direction: Direction): boolean;
     save(): void;
@@ -111,6 +117,8 @@ export function setUpPane(
   const again = byId("file-again");
   const whole = byId<HTMLButtonElement>("whole");
   const choice = byId<HTMLSelectElement>("view");
+  const wrap = byId<HTMLButtonElement>("wrap");
+  const sides = byId("sides");
   const buttons = {
     previousFile: byId("previous-file"),
     nextFile: byId("next-file"),
@@ -120,12 +128,13 @@ export function setUpPane(
 
   let style = diffStyle(settings.view, pane.clientWidth);
   let expanded = false;
+  // One column means little room: there lines wrap unless told not to.
+  const wrapping = () => settings.wrap ?? style === "unified";
   const options = (): CodeViewOptions<undefined, undefined> => ({
     theme: THEMES,
     disableFileHeader: true,
     diffStyle: style,
-    // One column means little room: wrap long lines rather than cut them off.
-    overflow: style === "unified" ? "wrap" : "scroll",
+    overflow: wrapping() ? "wrap" : "scroll",
     // Changed lines carry + and -, not only a colour.
     diffIndicators: "classic",
     expandUnchanged: expanded,
@@ -153,10 +162,48 @@ export function setUpPane(
   let landing: "first" | "last" = "first";
   let nextLanding: "first" | "last" = "first";
 
+  // What is compared now, and for the file that is drawn.
+  let labels: Labels | null = null;
+  let drawnLabels: Labels | null = null;
+  // The view as drawn, which is not the file's own when comparing gave up.
+  let drawnView: FileView | null = null;
+
+  /** The headings over the code, and whether Wrap is on. */
+  const drawSides = () => {
+    wrap.setAttribute("aria-pressed", String(wrapping()));
+    wrap.hidden = drawnView === null;
+    const made =
+      drawnView && drawnLabels
+        ? headings(drawnLabels, drawnView, style === "split")
+        : null;
+    sides.hidden = !made || made.items.length === 0;
+    sides.classList.toggle("columns", made?.columns === true);
+    sides.replaceChildren(
+      ...(made?.items ?? []).map(({ sign, name, rest }) => {
+        const side = document.createElement("span");
+        side.className = "side";
+        side.title = name + rest;
+        for (const [part, text] of [
+          ["sign", sign === "" ? "" : `${sign} `],
+          ["name", name],
+          ["rest", rest],
+        ]) {
+          if (!text) continue;
+          const span = document.createElement("span");
+          span.className = `side-${part}`;
+          span.textContent = text;
+          side.append(span);
+        }
+        return side;
+      }),
+    );
+  };
+
   const redraw = () => {
     viewer.setOptions(options());
     viewer.render(true);
     last = null;
+    drawSides();
   };
 
   const restyle = () => {
@@ -212,6 +259,8 @@ export function setUpPane(
     changes = [];
     last = null;
     shown = null;
+    drawnView = null;
+    drawSides();
     code.hidden = true;
     note.textContent = "";
     drawnNote = "";
@@ -309,6 +358,7 @@ export function setUpPane(
     }
     if (view.kind !== "diff" && view.message) notes.push(view.message);
     let made: CodeViewItem<undefined>;
+    let as: Exclude<FileView, { kind: "message" }> = view;
     try {
       made = item(view);
     } catch {
@@ -317,13 +367,16 @@ export function setUpPane(
         return;
       }
       notes.push(TOO_DIFFERENT);
-      made = item({
+      as = {
         kind: "full",
         name: view.newName,
         text: view.newText,
         message: null,
-      });
+      };
+      made = item(as);
     }
+    drawnView = as;
+    drawnLabels = labels;
     say("");
     drawnNote = notes.join(" ");
     note.textContent = drawnNote;
@@ -332,6 +385,7 @@ export function setUpPane(
     viewer.setOptions(options());
     viewer.setItems([made]);
     viewer.render(true);
+    drawSides();
     if (again) {
       // Through the component: setting `scrollTop` leaves it drawing the top.
       viewer.scrollTo({
@@ -373,6 +427,8 @@ export function setUpPane(
     }
     nextLanding = "first";
     loading = true;
+    // The comparison this question is about.
+    const named = labels;
     asking = new AbortController();
     const slow = setTimeout(() => {
       if (shown) mark("Reading the newest version…");
@@ -396,9 +452,13 @@ export function setUpPane(
       ) {
         mark("");
         if (view.kind !== "message") say("");
+        drawnLabels = named;
+        drawSides();
         return;
       }
       draw(view, entry.conflicted, shown !== null);
+      drawnLabels = named;
+      drawSides();
     } catch (error) {
       if (asked !== latest) return;
       loading = false;
@@ -448,6 +508,35 @@ export function setUpPane(
     redraw();
   };
 
+  const toggleWrap = () => {
+    if (wrap.hidden) return;
+    settings.wrap = !wrapping();
+    actions.save();
+    // Lines change height: stay at the same line, not the same pixel.
+    const anchor = viewer.captureScrollAnchor();
+    redraw();
+    viewer.scrollToAnchor(anchor, "instant");
+    viewer.render(true);
+  };
+
+  // The arrows, for the lines' columns: the component keeps two in step when
+  // one is scrolled, so only the one with the longest lines is.
+  code.addEventListener("keydown", (event) => {
+    const step = { ArrowLeft: -SIDEWAYS, ArrowRight: SIDEWAYS }[event.key];
+    if (step === undefined || event.target !== code) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const columns = [
+      ...(code
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-code]") ?? []),
+    ];
+    const range = (e: HTMLElement) => e.scrollWidth - e.clientWidth;
+    const [widest] = columns.sort((a, b) => range(b) - range(a));
+    if (!widest || range(widest) <= 0) return;
+    event.preventDefault();
+    widest.scrollBy({ left: step, behavior: "instant" });
+  });
+
   again
     .querySelector("button")
     ?.addEventListener("click", () => actions.reload());
@@ -456,6 +545,7 @@ export function setUpPane(
   buttons.previousChange.addEventListener("click", () => change(-1));
   buttons.nextChange.addEventListener("click", () => change(1));
   whole.addEventListener("click", toggleWhole);
+  wrap.addEventListener("click", toggleWrap);
 
   return {
     showChosen,
@@ -466,5 +556,9 @@ export function setUpPane(
     change,
     cycleView: () => setView(nextView(settings.view)),
     toggleWhole,
+    toggleWrap,
+    compare: (next) => {
+      labels = next;
+    },
   };
 }

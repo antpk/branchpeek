@@ -5,6 +5,7 @@ import { showHeader } from "./header.ts";
 import { setUpKeys } from "./keys.ts";
 import { type Pane, setUpPane } from "./pane.ts";
 import { loadSettings, saveSettings, setUpPanel } from "./panel.ts";
+import { sideLabels } from "./sides.ts";
 import { setText } from "./text.ts";
 import { setUpTree } from "./tree.ts";
 import { listRoute } from "./view.ts";
@@ -68,10 +69,12 @@ async function load(signal: AbortSignal): Promise<void> {
         facts,
       );
     }
-    route = listRoute(picker.update(facts));
+    const comparison = picker.update(facts);
+    route = listRoute(comparison);
     const list = await getList(route, signal);
     if (signal.aborted) return;
     setText(problem, "");
+    pane.compare(sideLabels(facts.head.kind, comparison));
     tree.load(list, route === shownRoute);
     shownRoute = route;
   } catch (error) {
@@ -153,6 +156,7 @@ setUpKeys(filter, {
   file: (direction) => void tree.step(direction),
   cycleView: pane.cycleView,
   toggleWhole: pane.toggleWhole,
+  toggleWrap: pane.toggleWrap,
   toggleHelp: () => element("keys-help").togglePopover(),
 });
 

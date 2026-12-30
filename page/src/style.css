@@ -260,6 +260,8 @@ main {
 }
 
 #panel {
+  /* The tree asks how wide it is: see tree-style.ts. */
+  container: tree-panel / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -332,6 +334,7 @@ main.panel-hidden {
 }
 
 #pane {
+  container: file-pane / inline-size;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -439,6 +442,14 @@ main.panel-hidden {
   margin-left: auto;
 }
 
+/* In a narrow pane the buttons' row goes without its words: each button still
+   says what it does in its tooltip. */
+@container file-pane (width < 460px) {
+  .file-tools .group > span[aria-hidden] {
+    display: none;
+  }
+}
+
 button[aria-disabled="true"] {
   opacity: 0.5;
 }
@@ -466,6 +477,61 @@ button[aria-disabled="true"] {
   min-height: 0;
   overflow: auto;
   background: light-dark(#ffffff, #0a0a0a);
+}
+
+/* The same gutter for both, so that the headings stand over the columns. */
+#code,
+#sides {
+  scrollbar-gutter: stable;
+}
+
+#sides {
+  flex: none;
+  display: flex;
+  gap: 1rem;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+#sides.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+}
+
+.side {
+  display: flex;
+  min-width: 0;
+  padding: 0 0.5rem;
+  white-space: pre;
+}
+
+#sides:not(.columns) .side + .side {
+  padding-left: 0;
+}
+
+.columns .side + .side {
+  border-left: 1px solid var(--line);
+}
+
+/* A long target name gives way first, and is whole in the tooltip. */
+.side-name,
+.side-rest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-name {
+  flex: 0 100 auto;
+  min-width: 3ch;
+}
+
+.side-rest {
+  flex: 0 1 auto;
 }
 
 /* The theme's colours. The component would set them with a style element, which

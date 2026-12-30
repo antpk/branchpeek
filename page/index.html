@@ -70,12 +70,14 @@
                 <option value="unified">1 column</option>
               </select>
               <button id="whole" type="button" aria-pressed="false" aria-label="Whole file" title="Whole file: show unchanged lines too (e)" hidden>Whole</button>
+              <button id="wrap" type="button" aria-pressed="false" aria-label="Wrap long lines" title="Wrap long lines (w)" hidden>Wrap</button>
             </span>
           </div>
         </div>
         <p id="file-note" role="status"></p>
         <p id="file-message" role="status"></p>
         <p id="file-again" hidden><button type="button">Reload</button></p>
+        <div id="sides" hidden></div>
         <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
         <section id="code" aria-label="File contents" tabindex="0" hidden></section>
       </section>
@@ -87,6 +89,8 @@
         <dt>j / k</dt><dd>Next or previous changed file</dd>
         <dt>u</dt><dd>View: auto, side by side, one column</dd>
         <dt>e</dt><dd>Whole file, or changes with their surroundings</dd>
+        <dt>w</dt><dd>Wrap long lines</dd>
+        <dt>← / →</dt><dd>Scroll long lines sideways</dd>
         <dt>r</dt><dd>Read the repository again</dd>
         <dt>/</dt><dd>Filter files by name</dd>
         <dt>c</dt><dd>Changes only</dd>
