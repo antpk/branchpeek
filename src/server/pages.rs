@@ -1,10 +1,11 @@
 //! Which page an address asks for, and the pages made here. Pure.
 
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::entrance::FolderId;
-use super::state::{Folders, Key, id_hex};
+use super::state::{Key, id_hex};
+use crate::git::identify;
 
 /// What a request target asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -92,22 +93,29 @@ pub fn folder_address(key: &Key, id: FolderId) -> String {
     format!("/{}/f/{}/", key.as_str(), id_hex(id))
 }
 
-/// The list of open folders, the `clicked` ones first in their order.
-pub fn list(key: &Key, folders: &Folders, clicked: &[FolderId]) -> String {
-    let mut others: Vec<(&Path, FolderId)> = folders
+/// The list of open folders, the `clicked` ones first in their order. It reads
+/// their repositories' files, so call it without holding the state.
+pub fn list(key: &Key, open: &[(FolderId, PathBuf)], clicked: &[FolderId]) -> String {
+    let mut others: Vec<(&Path, FolderId)> = open
         .iter()
         .filter(|(id, _)| !clicked.contains(id))
-        .map(|(id, path)| (path, id))
+        .map(|(id, path)| (path.as_path(), *id))
         .collect();
     others.sort();
-    let top = clicked
-        .iter()
-        .filter_map(|&id| Some((folders.path(id)?, id, " (just clicked)")));
+    let top = clicked.iter().filter_map(|&id| {
+        let (_, path) = open.iter().find(|(open, _)| *open == id)?;
+        Some((path.as_path(), id, " (just clicked)"))
+    });
     let items: String = top
         .chain(others.into_iter().map(|(path, id)| (path, id, "")))
         .map(|(path, id, note)| {
+            let named = identify(path).map_or_else(String::new, |named| {
+                let repository = named.repository.to_string_lossy();
+                let branch = named.branch.to_string_lossy();
+                format!(" — {}", escape_html(&format!("{repository} · {branch}")))
+            });
             format!(
-                "<li><a href=\"{}\">{}</a>{note}</li>\n",
+                "<li><a href=\"{}\">{}</a>{named}{note}</li>\n",
                 folder_address(key, id),
                 escape_html(&shown(path))
             )
@@ -143,7 +151,7 @@ fn escape_html(text: &str) -> String {
 mod tests {
     use std::fs;
 
-    use super::super::state::StateDir;
+    use super::super::state::{Folders, StateDir};
     use super::*;
 
     /// A temporary folder with a state folder and its key, removed when dropped.
@@ -211,7 +219,7 @@ mod tests {
         let temp = Temp::new("list");
         let key = &temp.1;
         let mut folders = Folders::default();
-        assert!(list(key, &folders, &[]).contains("No folder is open"));
+        assert!(list(key, &[], &[]).contains("No folder is open"));
 
         for name in ["a<&\"'>", "b", "c"] {
             fs::create_dir(temp.0.join(name)).unwrap();
@@ -219,7 +227,15 @@ mod tests {
         let a = folders.open(&temp.0.join("a<&\"'>")).unwrap();
         let b = folders.open(&temp.0.join("b")).unwrap();
         let c = folders.open(&temp.0.join("c")).unwrap();
-        let page = list(key, &folders, &[c, b]);
+        let git = temp.0.join("c/.git");
+        fs::create_dir(&git).unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/<i>&\n").unwrap();
+        let open: Vec<_> = folders
+            .iter()
+            .map(|(id, path)| (id, path.to_owned()))
+            .collect();
+        let page = list(key, &open, &[c, b]);
+        assert!(page.contains("/c</a> — c · &lt;i&gt;&amp; (just clicked)</li>"));
         let at = |id| page.find(&folder_address(key, id)).unwrap();
         assert!(at(c) < at(b) && at(b) < at(a));
         assert_eq!(page.matches("<li>").count(), 3);

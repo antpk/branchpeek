@@ -5,6 +5,7 @@ mod fixture;
 mod large;
 mod list;
 mod moves;
+mod name;
 mod open;
 mod path;
 mod read;

@@ -23,7 +23,7 @@ use super::pages::Data;
 use super::state::{Identity, Opened};
 use crate::git::{
     Base, Comparison, Entry, Error, Facts, Head, Kind, Operation, Repository, State, Version,
-    Versions,
+    Versions, identify,
 };
 
 const JSON: &str = "application/json";
@@ -535,7 +535,9 @@ fn hex_of(bytes: &[u8]) -> String {
 
 fn facts_json(folder: &Path, facts: &Facts) -> String {
     let path = |path: &Path| Text(path.as_os_str().as_bytes()).to_string();
-    let name = facts.root.file_name().map_or(&b""[..], OsStr::as_bytes);
+    let name = identify(&facts.root).map(|named| named.repository);
+    let name = name.as_deref().or_else(|| facts.root.file_name());
+    let name = name.map_or(&b""[..], OsStr::as_bytes);
     let (kind, head) = match &facts.head {
         Head::Branch(name) => ("branch", name.clone().into_vec()),
         Head::Detached(id) => ("detached", id.clone().into_bytes()),

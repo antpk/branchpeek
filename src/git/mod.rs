@@ -2,6 +2,7 @@
 
 mod list;
 mod moves;
+mod name;
 mod path;
 mod read;
 mod run;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub use list::{Entry, Kind, State};
+pub use name::{Named, identify};
 pub use path::RepoPath;
 pub use read::{Version, Versions};
 use run::{Git, Output};

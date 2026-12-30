@@ -258,7 +258,7 @@ fn respond(shared: &Shared, route: &Route) -> Response {
         Route::Licences => Some(Response::content(TEXT, crate::NOTICES)),
         Route::List => Some(Response::content(
             HTML,
-            pages::list(&shared.key, &shared.lock().folders, &[]),
+            pages::list(&shared.key, &open_folders(&shared.lock()), &[]),
         )),
         Route::Bare(id) => {
             found(id).map(|(id, _)| Response::redirect(pages::folder_address(&shared.key, id)))
@@ -276,45 +276,55 @@ fn respond(shared: &Shared, route: &Route) -> Response {
     })
 }
 
+/// The open folders, copied so that the list is made without holding the state.
+fn open_folders(state: &State) -> Vec<(FolderId, PathBuf)> {
+    let folders = state.folders.iter();
+    folders.map(|(id, path)| (id, path.to_owned())).collect()
+}
+
 /// Holds a new tab until the entrance decides. `None` if the tab closed.
 fn enter(shared: &Shared, stream: &TcpStream) -> Option<Response> {
-    let list = |state: &State, clicked: &[FolderId]| {
-        Response::content(HTML, pages::list(&shared.key, &state.folders, clicked))
-    };
     let mut state = shared.lock();
     let arrived = state.entrance.arrive(shared.now());
     shared.changed.notify_all();
-    let tab = match arrived {
-        Ok(tab) => tab,
-        Err(clicked) => return Some(list(&state, &clicked)),
-    };
-    loop {
-        let now = shared.now();
-        let response = match state.entrance.evaluate(tab, now) {
-            Decision::Go(id) => Response::redirect(pages::folder_address(&shared.key, id)),
-            Decision::List(clicked) => list(&state, &clicked),
-            Decision::Wait(until) => {
-                let time = until.saturating_sub(now).min(POLL);
-                let (waited, _) = shared
-                    .changed
-                    .wait_timeout(state, time)
-                    .unwrap_or_else(PoisonError::into_inner);
-                drop(waited);
-                // Checked after waking and before deciding, so that a closed
-                // tab does not take the click that woke it.
-                let open = still_open(stream);
-                state = shared.lock();
-                if !open {
-                    state.entrance.leave(tab);
+    let clicked = match arrived {
+        Err(clicked) => clicked,
+        Ok(tab) => loop {
+            let now = shared.now();
+            match state.entrance.evaluate(tab, now) {
+                Decision::Go(id) => {
                     shared.changed.notify_all();
-                    return None;
+                    let address = pages::folder_address(&shared.key, id);
+                    return Some(Response::redirect(address));
                 }
-                continue;
+                Decision::List(clicked) => {
+                    shared.changed.notify_all();
+                    break clicked;
+                }
+                Decision::Wait(until) => {
+                    let time = until.saturating_sub(now).min(POLL);
+                    let (waited, _) = shared
+                        .changed
+                        .wait_timeout(state, time)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    drop(waited);
+                    // Checked after waking and before deciding, so that a closed
+                    // tab does not take the click that woke it.
+                    let open = still_open(stream);
+                    state = shared.lock();
+                    if !open {
+                        state.entrance.leave(tab);
+                        shared.changed.notify_all();
+                        return None;
+                    }
+                }
             }
-        };
-        shared.changed.notify_all();
-        return Some(response);
-    }
+        },
+    };
+    let open = open_folders(&state);
+    drop(state);
+    let page = pages::list(&shared.key, &open, &clicked);
+    Some(Response::content(HTML, page))
 }
 
 /// Whether the other side still waits, without blocking. Anything it sends after

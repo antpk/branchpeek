@@ -896,6 +896,29 @@ fn a_kill_during_startup_leaves_nothing_that_blocks() {
 }
 
 #[test]
+fn a_linked_worktree_is_named_after_its_repository() {
+    let sandbox = Sandbox::new();
+    let main = sandbox.folder("sample");
+    let linked = sandbox.root.join("part-1a2b");
+    for args in [
+        &["commit", "-q", "--allow-empty", "-m", "change"][..],
+        &["worktree", "add", "-q", "-b", "topic", "../part-1a2b"],
+    ] {
+        assert!(fixture::git_output(&main, args).status.success());
+    }
+    let address = sandbox.open(&linked);
+    let facts = address.data("facts").body;
+    let expected = format!(
+        "\"root\":\"{}\",\"name\":\"sample\",\"head\":{{\"kind\":\"branch\",\"name\":\"topic\"}}",
+        linked.display()
+    );
+    assert!(facts.contains(&expected), "{facts}");
+    let entrance = sandbox.entrance();
+    let list = get(entrance.port, &format!("/{}/", address.key())).body;
+    assert!(list.contains("part-1a2b</a> — sample · topic"), "{list}");
+}
+
+#[test]
 fn e1_a_waiting_tab_goes_at_once_on_the_click() {
     let sandbox = Sandbox::with_timing(6000, 12000);
     let folder = sandbox.folder("x");
