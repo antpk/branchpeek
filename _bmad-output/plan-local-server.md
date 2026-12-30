@@ -3,7 +3,7 @@ title: 'Part 3: the branchpeek command and local page server'
 type: feature
 ticket: ''
 created: '2026-12-30'
-status: in-review
+status: built
 baseline_revision: 'af65e4c1aa631e5a945b14ff53e28eece278a006'
 route: full
 route_source: pinned
@@ -79,6 +79,43 @@ context: ['AGENTS.md', 'docs/plan.md']
 - WHEN two folders are open, each address shall serve only its own path.
 - WHEN the server has been stopped and a folder is opened again, its address shall be the same as before.
 - `npm run check` shall pass, and the tests shall finish well under a minute without fixed sleeps.
+
+### Round 2: fresh Claude Sonnet, four lenses, on 3a14be2
+
+Reviewers that built none of the code. Verdicts: 0 high, 8 medium, 15 low, 1 maybe-false, 6 false or by design. No intent gap, no plan loopback. All code changes are small, so no third round.
+
+| # | Lens | Finding | Verdict | Route and evidence |
+|---|------|---------|---------|--------------------|
+| 1 | blind | folder addresses carry the key too, but only the entrance was called private | medium | patched: README and AGENTS.md say every printed address is private |
+| 2 | blind | background server keeps the starter's descriptors above 2 | medium | patched: close-on-exec from 3 up; the new test failed before |
+| 3 | blind; edge case | a reply slower than 5 s resends a click | low | patched: a timeout returns the error. Round 1 judged the lost-reply form only |
+| 4 | verification gap | a ninth tab retiring a click is untested | medium | patched: unit test, seen failing without the retire |
+| 5 | verification gap; blind | 32-connection cap untested | medium | patched: end-to-end test |
+| 6 | verification gap; blind | control refusals untested | medium | patched: end-to-end test |
+| 7 | verification gap | policy headers compared only with themselves; script type unchecked | medium | patched: literal assertions |
+| 8 | verification gap | `status` and `stop` from another build untested | medium | patched: end-to-end test |
+| 9 | verification gap | a folder deleted before a replacement is untested | low | patched: end-to-end test |
+| 10 | verification gap | other-port warning on open untested; taken port not timed | low | patched: assertions |
+| 11 | intent alignment (R3) | a link into the entrance is untested | low | patched: end-to-end test |
+| 12 | blind | argument parsing untested | low | patched: unit test |
+| 13 | blind | `--click` default folder undocumented | low | patched: README |
+| 14 | blind | the control messages another build needs are not said to be stable | low | patched: protocol comment |
+| 15 | blind; intent alignment | macOS claimed but never run | medium | patched: README says only Linux is tested. Reported |
+| 16 | blind | open folders are never rechecked; a path later swapped for a symlink | maybe-false | deferred to part 4, which reads content |
+| 17 | blind; edge case | two new builds at once, or `stop` then a start, may not keep a non-default port | low | rejected: needs `--port` without the variable; saving the port adds state |
+| 18 | blind; edge case | a folder opened between `list` and `stop` is not reopened; waiting tabs are cut | low | rejected: only during a build replacement, and running the command again fixes it |
+| 19 | edge case | `stop` or `status` during a start or a concurrent stop can misreport | low | rejected: a window of milliseconds |
+| 20 | edge case | run with `sudo`, root-owned files are left | low | rejected: needs the user to run it as root |
+| 21 | blind, carried | filesystem work under the lock | low | carried: round 1 row 14 |
+| 22 | blind, carried | page says "not open" for every error | low | carried: round 1 row 19 |
+| 23 | edge case; intent alignment, carried | macOS tests sleep 500 ms | low | carried: round 1 row 23 |
+| 24 | blind | the server log only grows | low | rejected: only errors are written |
+| 25 | blind | the waiting-tab test helper reads kernel wait names | false | it fails closed with a named timeout, and works on the Linux CI uses |
+| 26 | edge case; intent alignment | two quick buttons; a press whose tab never loaded | false | the accepted limits, tested and in README |
+| 27 | intent alignment | orders are not exhaustively generated | false | every matrix row and the interleavings named by round 1 are tested |
+| 28 | intent alignment | nothing loads the page in a browser | false | checked once by hand in headless Firefox: redirect, script and policy work |
+| 29 | intent alignment | `/main.js` needs no key; a cross-site wrong key gets 403 | false | decided in Design Notes: public code, and refusal comes first |
+| 30 | intent alignment | tests shorten the times through an undocumented variable | false | it is for tests, as the plan says |
 
 ## Design Notes
 

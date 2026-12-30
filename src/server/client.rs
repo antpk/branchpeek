@@ -74,8 +74,18 @@ impl Client {
     pub fn open(&self, folder: &Path, click: bool) -> io::Result<String> {
         let verb: &[u8] = if click { b"click" } else { b"open" };
         self.with_server(|_| {
-            let reply = self.send(&[verb, folder.as_os_str().as_bytes()]).ok()??;
-            Some(reply.and_then(one_text).map_err(io::Error::other))
+            match self.send(&[verb, folder.as_os_str().as_bytes()]) {
+                Ok(reply) => Some(reply?.and_then(one_text).map_err(io::Error::other)),
+                // The server may have done it, so asking again could count one
+                // click twice.
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    Some(Err(io::Error::new(
+                        ErrorKind::TimedOut,
+                        "the server did not answer in time",
+                    )))
+                }
+                Err(_) => None,
+            }
         })
     }
 
@@ -286,12 +296,19 @@ impl Starter {
                 command.env_remove(name);
             }
         }
-        // SAFETY: `setsid` is safe to call between fork and exec, and reading
-        // the error number allocates nothing.
+        let limit = descriptor_limit();
+        // SAFETY: `setsid` and `fcntl` are safe to call between fork and exec,
+        // and reading the error number allocates nothing.
         unsafe {
-            command.pre_exec(|| {
+            command.pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(io::Error::last_os_error());
+                }
+                // Nothing of the starter's stays open in the server, or a pipe
+                // of its would never end. Marked rather than closed, so that
+                // std can still report a failed exec. Most are not open.
+                for descriptor in 3..limit {
+                    libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
                 }
                 Ok(())
             });
@@ -322,6 +339,20 @@ impl Starter {
         };
         io::Error::new(error.kind(), format!("the server did not start: {why}"))
     }
+}
+
+/// One past the highest descriptor to expect, at most 65536.
+fn descriptor_limit() -> libc::c_int {
+    const CAP: libc::c_int = 65536;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the pointer is to a whole `rlimit` that lives through the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return CAP;
+    }
+    libc::c_int::try_from(limit.rlim_cur).map_or(CAP, |limit| limit.min(CAP))
 }
 
 /// The reply to `hello`.

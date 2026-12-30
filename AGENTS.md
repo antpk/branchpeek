@@ -53,7 +53,7 @@ npm run format           # Biome, rewrites files
 
 - When running the program yourself, set `BRANCHPEEK_STATE_DIR` to a temporary folder and `BRANCHPEEK_PORT=0`, then `branchpeek stop`. Otherwise it replaces the user's running server.
 - Tests of the program do the same, with a temporary `HOME` and a cleared environment. They must never reach the real state folder.
-- The entrance address holds a secret key: never commit or log it. Renew it by deleting `key` in the state folder and restarting.
+- Every address the program prints holds the secret key: never commit or log one. Renew it by deleting `key` in the state folder and restarting.
 
 ## Conventions that differ from defaults
 

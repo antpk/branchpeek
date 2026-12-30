@@ -178,3 +178,35 @@ fn canonical(folder: Option<OsString>, click: bool) -> io::Result<PathBuf> {
     }
     Ok(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Result<(Command, Option<u16>), String> {
+        parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn arguments_are_read_or_refused() {
+        assert_eq!(
+            parsed(&["--click", "--port", "0", "some-folder"]),
+            Ok((
+                Command::Open {
+                    folder: Some("some-folder".into()),
+                    click: true,
+                },
+                Some(0),
+            ))
+        );
+        for args in [
+            &["--click", "stop"][..],
+            &["one", "two"],
+            &["--unknown"],
+            &["--port"],
+            &["--port", "65536"],
+        ] {
+            assert!(parsed(args).is_err(), "{args:?}");
+        }
+    }
+}

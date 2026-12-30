@@ -335,6 +335,19 @@ mod tests {
     }
 
     #[test]
+    fn a_ninth_tabs_list_leaves_the_click_to_nobody() {
+        let mut e = entrance();
+        e.click(X, ms(100_000));
+        let tabs: Vec<_> = (0..8).map(|_| e.arrive(ms(100_100)).unwrap()).collect();
+        assert_eq!(e.arrive(ms(100_200)), Err(vec![X]));
+        for &tab in &tabs[1..] {
+            e.leave(tab);
+        }
+        assert_eq!(e.evaluate(tabs[0], ms(102_000)), Wait(ms(115_100)));
+        assert_eq!(e.evaluate(tabs[0], ms(115_100)), List(vec![X]));
+    }
+
+    #[test]
     fn pruning_keeps_what_a_waiting_tab_can_count() {
         let mut e = entrance();
         e.click(X, ms(100_000));

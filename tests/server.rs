@@ -108,6 +108,36 @@ impl Sandbox {
         Address::parse(&self.run(&["url"]).success())
     }
 
+    /// A copy with another modification time: another build. Copied by other
+    /// programs, as a file this process had open for writing may refuse to run.
+    fn other_build(&self) -> PathBuf {
+        let copy = self.root.join("branchpeek-copy");
+        let did = |command: &mut Command| assert!(command.status().unwrap().success());
+        did(Command::new("cp").arg(BINARY).arg(&copy));
+        did(Command::new("touch")
+            .args(["-t", "200001010000"])
+            .arg(&copy));
+        copy
+    }
+
+    /// Sends a control request and returns the reply. An unfinished one keeps
+    /// its write side open.
+    fn control(&self, request: &[u8], finished: bool) -> Vec<u8> {
+        let mut stream = UnixStream::connect(self.state().join("server.sock")).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        stream.set_write_timeout(Some(PATIENCE)).unwrap();
+        // The server may refuse and close before it has read everything.
+        let _ = stream.write_all(request);
+        if finished {
+            let _ = stream.shutdown(Shutdown::Write);
+        }
+        let mut reply = Vec::new();
+        match stream.read_to_end(&mut reply) {
+            Err(e) if e.kind() != ErrorKind::ConnectionReset => panic!("reading a reply: {e}"),
+            _ => reply,
+        }
+    }
+
     /// The processes serving this state folder, found without asking them.
     fn servers(&self) -> Vec<u32> {
         if cfg!(target_os = "linux") {
@@ -424,6 +454,9 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
     assert!(page.head.contains("Content-Type: text/html"));
     for header in [
         "Content-Security-Policy: default-src 'none'",
+        "script-src 'self'",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
         "X-Content-Type-Options: nosniff",
         "Cache-Control: no-store",
         "Referrer-Policy: no-referrer",
@@ -431,7 +464,15 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
     ] {
         assert!(page.head.contains(header), "{header}");
     }
-    assert_eq!(get(a.port, "/main.js").status, 200);
+    let script = get(a.port, "/main.js");
+    assert_eq!(script.status, 200);
+    assert!(
+        script
+            .head
+            .contains("Content-Type: text/javascript; charset=utf-8"),
+        "{}",
+        script.head
+    );
     let bare = get(a.port, a.path.trim_end_matches('/'));
     assert_eq!(bare.location(), a.path);
 
@@ -486,23 +527,22 @@ fn only_the_named_server_is_stopped_and_other_requests_leave_it() {
     let address = sandbox.open(&folder);
     let server = sandbox.server();
 
-    let mut control = UnixStream::connect(sandbox.state().join("server.sock")).unwrap();
-    control.set_read_timeout(Some(PATIENCE)).unwrap();
-    control.write_all(b"stop\0other").unwrap();
-    control.shutdown(Shutdown::Write).unwrap();
-    let mut reply = Vec::new();
-    control.read_to_end(&mut reply).unwrap();
+    let reply = sandbox.control(b"stop\0other", true);
     assert!(reply.starts_with(b"err\0"), "{reply:?}");
 
     assert_eq!(sandbox.run(&["serve"]).status.code(), Some(3));
 
     let other = if address.port == 1 { 2 } else { 1 };
-    let ran = sandbox.run(&["status", "--port", &other.to_string()]);
-    for part in [
-        format!("on port {}, not {other};", address.port),
-        "`branchpeek stop`".to_owned(),
-    ] {
-        assert!(ran.err.contains(&part), "{part}: {}", ran.err);
+    let other = other.to_string();
+    for last in ["status", folder.to_str().unwrap()] {
+        let ran = sandbox.run(&["--port", &other, last]);
+        for part in [
+            format!("on port {}, not {other};", address.port),
+            "`branchpeek stop`".to_owned(),
+        ] {
+            assert!(ran.err.contains(&part), "{last}, {part}: {}", ran.err);
+        }
+        ran.success();
     }
 
     assert_eq!(sandbox.server(), server);
@@ -582,6 +622,17 @@ fn the_started_server_is_detached_and_private() {
 }
 
 #[test]
+fn the_started_server_keeps_none_of_its_starters_descriptors() {
+    let sandbox = Sandbox::new();
+    // Descriptor 3 is a second end of the captured stdout pipe.
+    let mut command = sandbox.command_of(Path::new("sh"));
+    command.args(["-c", "exec \"$0\" url 3>&1", BINARY]);
+    // Returns only at end-of-file.
+    finish(command).success();
+    sandbox.server();
+}
+
+#[test]
 fn launches_at_once_make_one_server() {
     let sandbox = Sandbox::new();
     let folders: Vec<PathBuf> = (0..4).map(|n| sandbox.folder(&format!("n{n}"))).collect();
@@ -626,15 +677,7 @@ fn another_build_replaces_the_server_and_reopens_its_folders() {
     let second = Address::parse(&run(binary, &[], &folders[1]).success());
     let old = sandbox.server();
 
-    // A copy with another modification time is another build. Copied by other
-    // programs: a file this process had open for writing may refuse to run.
-    let copy = sandbox.root.join("branchpeek-copy");
-    let did = |command: &mut Command| assert!(command.status().unwrap().success());
-    did(Command::new("cp").arg(BINARY).arg(&copy));
-    did(Command::new("touch")
-        .args(["-t", "200001010000"])
-        .arg(&copy));
-
+    let copy = sandbox.other_build();
     let ran = run(&copy, &[], &folders[2]);
     assert!(
         ran.err
@@ -651,13 +694,111 @@ fn another_build_replaces_the_server_and_reopens_its_folders() {
 }
 
 #[test]
+fn another_build_reopens_only_the_folders_that_are_still_there() {
+    let sandbox = Sandbox::new();
+    let (kept, gone) = (sandbox.folder("kept"), sandbox.folder("gone"));
+    sandbox.open(&kept);
+    sandbox.open(&gone);
+    fs::remove_dir(&gone).unwrap();
+
+    let mut command = sandbox.command_of(&sandbox.other_build());
+    command.arg("url");
+    let ran = finish(command);
+    assert!(ran.err.contains("folders reopened: 1)"), "{}", ran.err);
+    ran.success();
+}
+
+#[test]
+fn another_builds_status_leaves_the_server_and_its_stop_ends_it() {
+    let sandbox = Sandbox::new();
+    let address = sandbox.open(&sandbox.folder("seen"));
+    let server = sandbox.server();
+    let copy = sandbox.other_build();
+    let run = |word: &str| {
+        let mut command = sandbox.command_of(&copy);
+        command.arg(word);
+        finish(command).success()
+    };
+
+    assert_eq!(
+        run("status"),
+        format!(
+            "branchpeek is running on port {} (another build than this command)\n",
+            address.port
+        )
+    );
+    assert_eq!(sandbox.server(), server);
+    run("stop");
+    wait_until("the server to end", || sandbox.servers().is_empty());
+}
+
+#[test]
+fn a_link_into_the_entrance_from_elsewhere_is_followed() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.click(&sandbox.folder("linked"));
+    let entrance = sandbox.entrance();
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\n\
+         Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n",
+        entrance.path, entrance.port
+    );
+    let reply = send(entrance.port, request.as_bytes()).expect("a response");
+    assert_eq!(reply.location(), folder.path);
+}
+
+#[test]
+fn web_connections_over_the_cap_are_closed_at_once() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("busy");
+    let address = sandbox.open(&folder);
+    let held: Vec<TcpStream> = (0..32).map(|_| connect(address.port)).collect();
+
+    let start = Instant::now();
+    assert!(receive(&connect(address.port)).is_none());
+    // The held ones are dropped only after the 5 s given to send a request.
+    assert!(start.elapsed() < Duration::from_secs(3));
+    for mut stream in &held {
+        stream.set_nonblocking(true).unwrap();
+        let read = stream.read(&mut [0]);
+        assert!(matches!(&read, Err(e) if e.kind() == ErrorKind::WouldBlock));
+    }
+
+    drop(held);
+    let request = format!("GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", address.path);
+    wait_until("a page again", || {
+        send(address.port, request.as_bytes()).is_some_and(|reply| reply.status == 200)
+    });
+}
+
+#[test]
+fn control_requests_that_are_wrong_long_or_unfinished_are_refused() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("steady");
+    let address = sandbox.open(&folder);
+
+    for request in [&b"open\0relative"[..], b"unknown"] {
+        let reply = sandbox.control(request, true);
+        assert!(reply.starts_with(b"err\0"), "{reply:?}");
+    }
+    assert_eq!(sandbox.control(&[b'a'; 9000], true), b"");
+    let start = Instant::now();
+    assert_eq!(sandbox.control(b"hello", false), b"");
+    // Given its 2 s to finish first.
+    assert!(start.elapsed() >= Duration::from_millis(1500));
+    assert_eq!(address.facts(), facts_of(&folder));
+}
+
+#[test]
 fn a_taken_port_is_named_with_the_way_to_change_it() {
     let sandbox = Sandbox::new();
     let folder = sandbox.folder("unserved");
     let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = other.local_addr().unwrap().port().to_string();
 
+    let start = Instant::now();
     let ran = sandbox.run(&["--port", &port, folder.to_str().unwrap()]);
+    // Given up after a few starts, not at the deadline of 15 s.
+    assert!(start.elapsed() < Duration::from_secs(8));
     assert!(!ran.status.success());
     assert_eq!(ran.out, "");
     for part in [port.as_str(), "--port", "BRANCHPEEK_PORT"] {
