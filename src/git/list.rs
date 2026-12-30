@@ -11,7 +11,7 @@ use super::{Base, Error, RepoPath, Repository, text};
 
 const PLAIN: u32 = 0o100644;
 const EXECUTABLE: u32 = 0o100755;
-const SYMLINK: u32 = 0o120000;
+pub(super) const SYMLINK: u32 = 0o120000;
 const SUBMODULE: u32 = 0o160000;
 
 /// Bytes of paths given to one git call; the system limits an argument list.
@@ -56,14 +56,14 @@ fn kind_of(mode: u32) -> Kind {
 }
 
 /// A mode and object id that git recorded.
-struct Object {
+pub(super) struct Object {
     mode: u32,
-    id: String,
+    pub(super) id: String,
 }
 
 #[derive(Default)]
-struct Sources {
-    base: Option<Object>,
+pub(super) struct Sources {
+    pub(super) base: Option<Object>,
     /// The index entry; of a conflicted path, our side if there is one.
     index: Option<Object>,
     skip_worktree: bool,
@@ -89,7 +89,7 @@ impl Sources {
     }
 }
 
-type Paths = BTreeMap<RepoPath, Sources>;
+pub(super) type Paths = BTreeMap<RepoPath, Sources>;
 
 impl Repository {
     /// Every path in the base, the index or the working folder, except ignored
@@ -198,12 +198,13 @@ impl Repository {
             }
             to_hash = differ;
         }
+        self.pair_moves(&git, &paths, &mut entries)?;
         Ok(entries)
     }
 
     /// The mode of what is on disk, without following any symbolic link.
     /// `None` when there is no file, link or submodule folder there.
-    fn working_mode(
+    pub(super) fn working_mode(
         &self,
         path: &RepoPath,
         sources: &Sources,
@@ -274,7 +275,7 @@ impl Repository {
     }
 
     /// The object id of a symbolic link: the hash of its target's text.
-    fn link_id(&self, git: &Git, path: &RepoPath) -> Result<Option<String>, Error> {
+    pub(super) fn link_id(&self, git: &Git, path: &RepoPath) -> Result<Option<String>, Error> {
         let Ok(target) = fs::read_link(self.root.join(path.as_path())) else {
             return Ok(None);
         };
@@ -396,7 +397,11 @@ fn read_changes(git: &Git, commit: &str, paths: &mut Paths) -> Result<(), Error>
 
 /// The object id each file would have, writing nothing; `None` for a file
 /// that could not be read. `filtered` applies line-ending rules.
-fn hash_files(git: &Git, names: &[&OsStr], filtered: bool) -> Result<Vec<Option<String>>, Error> {
+pub(super) fn hash_files(
+    git: &Git,
+    names: &[&OsStr],
+    filtered: bool,
+) -> Result<Vec<Option<String>>, Error> {
     let mut ids = Vec::with_capacity(names.len());
     let mut rest = names;
     while !rest.is_empty() {

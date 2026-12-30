@@ -9,7 +9,7 @@ use branchpeek::git::{Comparison, Entry, Kind, Repository, State};
 
 use crate::fixture::{Fixture, git_output, init};
 
-use State::{Deleted, Modified, New, Unchanged};
+use State::{Deleted, Modified, Moved, New, Unchanged};
 
 fn list(fixture: &Fixture, comparison: &Comparison) -> Vec<Entry> {
     let repository = Repository::open(fixture.path()).unwrap();
@@ -234,10 +234,9 @@ fn symlinks_are_not_followed() {
         states(&entries),
         [
             ("dir", New),
-            ("dir/inner", Deleted),
             ("moved-on", Modified),
             ("plain", Modified),
-            ("real/inner", New),
+            ("real/inner", Moved),
             ("same", Unchanged),
             ("target", Unchanged),
             ("touched", Unchanged),

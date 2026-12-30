@@ -1,6 +1,7 @@
 //! Reads a repository by running the installed `git`, changing nothing.
 
 mod list;
+mod moves;
 mod path;
 mod run;
 
@@ -13,6 +14,9 @@ use std::path::{Path, PathBuf};
 pub use list::{Entry, Kind, State};
 pub use path::RepoPath;
 use run::{Git, Output};
+
+/// The largest version of a file whose content is read.
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum Error {
