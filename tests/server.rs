@@ -1,0 +1,979 @@
+//! End-to-end tests of the program: the command, the server it starts and the
+//! pages it serves. Each test has its own `HOME` and state folder, so none can
+//! reach the user's server, and stops whatever it started. Names such as E1, S1
+//! and R1 are the scenarios of the plan.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const BINARY: &str = env!("CARGO_BIN_EXE_branchpeek");
+/// The longest any one step may take before the test fails.
+const PATIENCE: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(5);
+
+/// A temporary home and state folder, removed, with its servers, when dropped.
+struct Sandbox {
+    root: PathBuf,
+    /// `BRANCHPEEK_ENTRANCE_MS`: settle, lookback, wait.
+    timing: String,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        // Short, because the control socket's path has a small limit.
+        let root = std::env::temp_dir().join(format!(
+            "bpt-{}-{}-{nanos:x}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        fs::create_dir(root.join("home")).unwrap();
+        Self {
+            root,
+            timing: "300,10000,5000".into(),
+        }
+    }
+
+    fn with_timing(settle: u64, wait: u64) -> Self {
+        let mut sandbox = Self::new();
+        sandbox.timing = format!("{settle},10000,{wait}");
+        sandbox
+    }
+
+    fn state(&self) -> PathBuf {
+        self.root.join("s")
+    }
+
+    /// A made-up folder to open.
+    fn folder(&self, name: &str) -> PathBuf {
+        let path = self.root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn command_of(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .env("HOME", self.root.join("home"))
+            .env("BRANCHPEEK_STATE_DIR", self.state())
+            .env("BRANCHPEEK_PORT", "0")
+            .env("BRANCHPEEK_ENTRANCE_MS", &self.timing)
+            .current_dir(&self.root)
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn command(&self) -> Command {
+        self.command_of(Path::new(BINARY))
+    }
+
+    fn run(&self, args: &[&str]) -> Ran {
+        let mut command = self.command();
+        command.args(args);
+        finish(command)
+    }
+
+    /// Opens a folder and returns its address.
+    fn open(&self, folder: &Path) -> Address {
+        let mut command = self.command();
+        command.arg(folder);
+        Address::parse(&finish(command).success())
+    }
+
+    fn click(&self, folder: &Path) -> Address {
+        let mut command = self.command();
+        command.arg("--click").arg(folder);
+        Address::parse(&finish(command).success())
+    }
+
+    fn entrance(&self) -> Address {
+        Address::parse(&self.run(&["url"]).success())
+    }
+
+    /// The processes serving this state folder, found without asking them.
+    fn servers(&self) -> Vec<u32> {
+        if cfg!(target_os = "linux") {
+            let wanted = format!("BRANCHPEEK_STATE_DIR={}", self.state().display());
+            let serves = |pid: u32| {
+                let read = |file| fs::read(format!("/proc/{pid}/{file}")).unwrap_or_default();
+                read("cmdline").split(|&b| b == 0).nth(1) == Some(b"serve")
+                    && read("environ")
+                        .split(|&b| b == 0)
+                        .any(|entry| entry == wanted.as_bytes())
+            };
+            fs::read_dir("/proc")
+                .unwrap()
+                .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+                .filter(|&pid| serves(pid))
+                .collect()
+        } else {
+            // The server holds the lock file open for as long as it lives.
+            let output = Command::new("lsof")
+                .arg("-t")
+                .arg(self.state().join("server.lock"))
+                .output();
+            output.map_or_else(
+                |_| Vec::new(),
+                |output| {
+                    String::from_utf8_lossy(&output.stdout)
+                        .split_whitespace()
+                        .filter_map(|pid| pid.parse().ok())
+                        .collect()
+                },
+            )
+        }
+    }
+
+    fn server(&self) -> u32 {
+        let servers = self.servers();
+        assert_eq!(servers.len(), 1, "servers: {servers:?}");
+        servers[0]
+    }
+
+    /// Waits until this many tabs are held by the entrance.
+    ///
+    /// On Linux a connection's thread sleeps on a futex only once the entrance
+    /// holds it (the two threads that accept connections sleep in `accept`),
+    /// so those threads are counted. Elsewhere there is nothing to look at, and
+    /// this can only allow some time.
+    fn wait_for_waiting(&self, tabs: usize) {
+        if !cfg!(target_os = "linux") {
+            thread::sleep(Duration::from_millis(500));
+            return;
+        }
+        let tasks = format!("/proc/{}/task", self.server());
+        wait_until(&format!("{tabs} waiting tabs"), || {
+            let waiting = fs::read_dir(&tasks)
+                .unwrap()
+                .filter_map(|task| fs::read_to_string(task.ok()?.path().join("wchan")).ok())
+                .filter(|wchan| wchan.contains("futex"))
+                .count();
+            waiting == tabs
+        });
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Asked first, then killed: a server may be hung or still starting.
+        if let Ok(mut child) = self
+            .command()
+            .arg("stop")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+                thread::sleep(POLL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        for pid in self.servers() {
+            kill(pid);
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A child that is killed if the test ends before it does.
+struct Guarded(Child);
+
+impl Drop for Guarded {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Ran {
+    status: ExitStatus,
+    out: String,
+    err: String,
+}
+
+impl Ran {
+    fn success(self) -> String {
+        assert!(self.status.success(), "{}: {}", self.status, self.err);
+        self.out
+    }
+}
+
+/// Runs a command to its end, reading its output through pipes until they
+/// close. A server that kept one open would make this fail.
+fn finish(mut command: Command) -> Ran {
+    let mut child = Guarded(
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the program"),
+    );
+    let out = read_apart(child.0.stdout.take().unwrap());
+    let err = read_apart(child.0.stderr.take().unwrap());
+    let out = out.recv_timeout(PATIENCE).expect("stdout was not closed");
+    let err = err.recv_timeout(PATIENCE).expect("stderr was not closed");
+    let status = exit_of(&mut child.0);
+    Ran { status, out, err }
+}
+
+fn read_apart(mut from: impl Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = from.read_to_end(&mut text);
+        let _ = send.send(String::from_utf8_lossy(&text).into_owned());
+    });
+    receive
+}
+
+fn exit_of(child: &mut Child) -> ExitStatus {
+    let mut status = None;
+    wait_until("a command to end", || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    status.unwrap()
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < deadline, "gave up waiting for {what}");
+        thread::sleep(POLL);
+    }
+}
+
+fn kill(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// An address the command printed.
+#[derive(Debug, PartialEq, Eq)]
+struct Address {
+    port: u16,
+    path: String,
+}
+
+impl Address {
+    fn parse(printed: &str) -> Self {
+        let rest = printed
+            .trim_end()
+            .strip_prefix("http://127.0.0.1:")
+            .unwrap_or_else(|| panic!("not an address: {printed:?}"));
+        let (port, path) = rest.split_at(rest.find('/').unwrap());
+        Self {
+            port: port.parse().unwrap(),
+            path: path.to_owned(),
+        }
+    }
+
+    fn key(&self) -> &str {
+        self.path.split('/').nth(1).unwrap()
+    }
+
+    fn get(&self) -> Reply {
+        get(self.port, &self.path)
+    }
+
+    /// The path the folder page shows.
+    fn facts(&self) -> String {
+        let reply = get(self.port, &format!("{}facts", self.path));
+        assert_eq!(reply.status, 200);
+        reply.body
+    }
+}
+
+fn facts_of(folder: &Path) -> String {
+    format!("{{\"path\":\"{}\"}}", folder.display())
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Reply {
+    fn location(&self) -> &str {
+        assert_eq!(self.status, 303, "{}", self.body);
+        self.head
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+            .expect("a location")
+    }
+
+    /// The list of folders, with those marked as just clicked.
+    fn listed(&self) -> Vec<&str> {
+        assert_eq!(self.status, 200, "{}", self.head);
+        assert!(self.body.contains("Open folders"), "{}", self.body);
+        self.body
+            .lines()
+            .filter(|line| line.ends_with("(just clicked)</li>"))
+            .collect()
+    }
+}
+
+/// Reads until the server closes. `None` if it closed without a response.
+fn receive(mut stream: &TcpStream) -> Option<Reply> {
+    let mut bytes = Vec::new();
+    match stream.read_to_end(&mut bytes) {
+        Ok(_) => {}
+        // Closing with unread input resets the connection.
+        Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+        Err(e) => panic!("reading a response: {e}"),
+    }
+    if bytes.is_empty() {
+        return None;
+    }
+    let text = String::from_utf8(bytes).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").expect("a whole head");
+    Some(Reply {
+        status: head.split(' ').nth(1).unwrap().parse().unwrap(),
+        head: head.to_owned(),
+        body: body.to_owned(),
+    })
+}
+
+fn connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to the server");
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    stream.set_write_timeout(Some(PATIENCE)).unwrap();
+    stream
+}
+
+fn send(port: u16, bytes: &[u8]) -> Option<Reply> {
+    let mut stream = connect(port);
+    // The server may refuse and close before it has read everything.
+    let _ = stream.write_all(bytes);
+    receive(&stream)
+}
+
+/// Sends a request and does not wait for the response: a tab that is loading.
+fn tab(address: &Address) -> TcpStream {
+    let mut stream = connect(address.port);
+    write!(
+        stream,
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        address.path, address.port
+    )
+    .unwrap();
+    stream
+}
+
+fn get(port: u16, path: &str) -> Reply {
+    let address = Address {
+        port,
+        path: path.to_owned(),
+    };
+    receive(&tab(&address)).expect("a response")
+}
+
+fn went_to(stream: &TcpStream, folder: &Address) {
+    let reply = receive(stream).expect("a response");
+    assert_eq!(reply.location(), folder.path);
+}
+
+#[test]
+fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
+    let sandbox = Sandbox::new();
+    let (first, second) = (sandbox.folder("first"), sandbox.folder("second"));
+
+    let a = sandbox.open(&first);
+    let server = sandbox.server();
+    let b = sandbox.open(&second);
+    // S1.
+    assert_eq!(sandbox.server(), server);
+    assert_eq!(a.port, b.port);
+    assert_eq!(sandbox.open(&first), a);
+    let status = sandbox.run(&["status"]).success();
+    assert_eq!(
+        status,
+        format!("branchpeek is running on port {}\n", a.port)
+    );
+
+    assert_ne!(a.path, b.path);
+    for _ in 0..3 {
+        assert_eq!(a.facts(), facts_of(&first));
+        assert_eq!(b.facts(), facts_of(&second));
+    }
+    let page = a.get();
+    assert_eq!(page.status, 200);
+    assert!(page.head.contains("Content-Type: text/html"));
+    for header in [
+        "Content-Security-Policy: default-src 'none'",
+        "X-Content-Type-Options: nosniff",
+        "Cache-Control: no-store",
+        "Referrer-Policy: no-referrer",
+        "X-Frame-Options: DENY",
+    ] {
+        assert!(page.head.contains(header), "{header}");
+    }
+    assert_eq!(get(a.port, "/main.js").status, 200);
+    let bare = get(a.port, a.path.trim_end_matches('/'));
+    assert_eq!(bare.location(), a.path);
+
+    // Nothing was written into an opened folder.
+    for folder in [&first, &second] {
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
+
+    sandbox.run(&["stop"]).success();
+    assert!(!sandbox.run(&["status"]).status.success());
+    wait_until("the server to end", || sandbox.servers().is_empty());
+}
+
+#[test]
+fn the_address_is_the_same_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("kept");
+    let other = sandbox.folder("other");
+
+    let before = sandbox.open(&folder);
+    let entrance = sandbox.entrance();
+    sandbox.run(&["stop"]).success();
+
+    let port = before.port.to_string();
+    let open = |folder: &Path| {
+        let mut command = sandbox.command();
+        command.args(["--port", &port]).arg(folder);
+        Address::parse(&finish(command).success())
+    };
+    open(&other);
+    // Known by its address, but not open in the new server.
+    let closed = before.get();
+    assert_eq!(closed.status, 404);
+    assert!(closed.body.contains("Run `branchpeek`"), "{}", closed.body);
+
+    assert_eq!(open(&folder), before);
+    assert_eq!(sandbox.entrance(), entrance);
+    assert_eq!(before.facts(), facts_of(&folder));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_started_server_is_detached_and_private() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("detached");
+    let inside = sandbox.folder("caller");
+    // Looser than allowed, to see it tightened.
+    fs::create_dir(sandbox.state()).unwrap();
+    fs::set_permissions(sandbox.state(), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut command = sandbox.command();
+    command
+        .arg(&folder)
+        .current_dir(&inside)
+        .env("GIT_DIR", "made-up")
+        .env("GIT_WORK_TREE", "made-up")
+        .env("GIT_INDEX_FILE", "made-up");
+    // Returns only once both pipes are closed, with the server still running.
+    finish(command).success();
+
+    let process = PathBuf::from(format!("/proc/{}", sandbox.server()));
+    assert_eq!(fs::read_link(process.join("cwd")).unwrap(), Path::new("/"));
+    let environment = fs::read(process.join("environ")).unwrap();
+    assert!(
+        !environment
+            .split(|&b| b == 0)
+            .any(|entry| entry.starts_with(b"GIT_"))
+    );
+    let stream = |fd: u8| fs::read_link(process.join(format!("fd/{fd}"))).unwrap();
+    assert_eq!(stream(0), Path::new("/dev/null"));
+    assert_eq!(stream(1), Path::new("/dev/null"));
+    assert_eq!(stream(2), sandbox.state().join("server.log"));
+    // Its own session, so closing the caller's terminal leaves it running.
+    let stat = fs::read_to_string(process.join("stat")).unwrap();
+    let session = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(3);
+    assert_eq!(session, Some(sandbox.server().to_string().as_str()));
+
+    let mode = |name: &str| {
+        let metadata = fs::metadata(sandbox.state().join(name)).unwrap();
+        metadata.permissions().mode() & 0o777
+    };
+    assert_eq!(mode(""), 0o700);
+    assert_eq!(mode("key"), 0o600);
+}
+
+#[test]
+fn launches_at_once_make_one_server() {
+    let sandbox = Sandbox::new();
+    let folders: Vec<PathBuf> = (0..4).map(|n| sandbox.folder(&format!("n{n}"))).collect();
+    for _round in 0..3 {
+        let runs: Vec<Ran> = thread::scope(|scope| {
+            let runs: Vec<_> = folders
+                .iter()
+                .map(|folder| scope.spawn(|| sandbox.run(&[folder.to_str().unwrap()])))
+                .collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        let addresses: Vec<Address> = runs
+            .into_iter()
+            .map(|run| {
+                assert_eq!(run.err, "");
+                Address::parse(&run.success())
+            })
+            .collect();
+        for (address, folder) in addresses.iter().zip(&folders) {
+            assert_eq!(address.port, addresses[0].port);
+            assert_eq!(address.facts(), facts_of(folder));
+        }
+        // The losers end by themselves.
+        wait_until("one server", || sandbox.servers().len() == 1);
+        sandbox.run(&["stop"]).success();
+        wait_until("no server", || sandbox.servers().is_empty());
+    }
+}
+
+#[test]
+fn another_build_replaces_the_server_and_reopens_its_folders() {
+    let sandbox = Sandbox::new();
+    let folders = ["one", "two", "three"].map(|name| sandbox.folder(name));
+    // No port asked for after the first start, so that the old one is kept.
+    let run = |program: &Path, args: &[&str], folder: &Path| {
+        let mut command = sandbox.command_of(program);
+        command.env_remove("BRANCHPEEK_PORT").args(args).arg(folder);
+        finish(command)
+    };
+    let binary = Path::new(BINARY);
+    let first = Address::parse(&run(binary, &["--port", "0"], &folders[0]).success());
+    let second = Address::parse(&run(binary, &[], &folders[1]).success());
+    let old = sandbox.server();
+
+    // A copy with another modification time is another build. Copied by other
+    // programs: a file this process had open for writing may refuse to run.
+    let copy = sandbox.root.join("branchpeek-copy");
+    let did = |command: &mut Command| assert!(command.status().unwrap().success());
+    did(Command::new("cp").arg(BINARY).arg(&copy));
+    did(Command::new("touch")
+        .args(["-t", "200001010000"])
+        .arg(&copy));
+
+    let ran = run(&copy, &[], &folders[2]);
+    assert!(
+        ran.err
+            .contains("replaced the server of another build (folders reopened: 2)"),
+        "{}",
+        ran.err
+    );
+    let third = Address::parse(&ran.success());
+    assert_eq!(third.port, first.port);
+    assert_ne!(sandbox.server(), old);
+    for (address, folder) in [first, second, third].iter().zip(&folders) {
+        assert_eq!(address.facts(), facts_of(folder));
+    }
+}
+
+#[test]
+fn a_taken_port_is_named_with_the_way_to_change_it() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("unserved");
+    let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = other.local_addr().unwrap().port().to_string();
+
+    let ran = sandbox.run(&["--port", &port, folder.to_str().unwrap()]);
+    assert!(!ran.status.success());
+    assert_eq!(ran.out, "");
+    for part in [port.as_str(), "--port", "BRANCHPEEK_PORT"] {
+        assert!(ran.err.contains(part), "{part}: {}", ran.err);
+    }
+    wait_until("no server", || sandbox.servers().is_empty());
+}
+
+#[test]
+fn a_server_killed_hard_does_not_block_the_next_start() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("again");
+    let before = sandbox.open(&folder);
+    let server = sandbox.server();
+    kill(server);
+    wait_until("the kill", || sandbox.servers().is_empty());
+    for left in ["server.sock", "server.lock"] {
+        assert!(sandbox.state().join(left).exists(), "{left}");
+    }
+    assert!(!sandbox.run(&["status"]).status.success());
+
+    let after = sandbox.open(&folder);
+    assert_ne!(sandbox.server(), server);
+    assert_eq!(after.path, before.path);
+    assert_eq!(after.facts(), facts_of(&folder));
+}
+
+#[test]
+fn a_kill_during_startup_leaves_nothing_that_blocks() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("early");
+    // Killed once each file of the start exists, and after set delays.
+    let moments = ["server.lock", "key", "server.sock"]
+        .map(Ok)
+        .into_iter()
+        .chain([0, 500, 1000, 2000, 4000, 8000].map(Err));
+    for moment in moments {
+        // A first start each time, so that the key is made again.
+        let _ = fs::remove_dir_all(sandbox.state());
+        let mut command = sandbox.command();
+        command.arg("serve").stderr(Stdio::null());
+        let mut server = Guarded(command.spawn().unwrap());
+        match moment {
+            Ok(file) => {
+                let path = sandbox.state().join(file);
+                let deadline = Instant::now() + PATIENCE;
+                // Without pausing: the start lasts very little.
+                while !path.exists() {
+                    assert!(Instant::now() < deadline, "no {file}");
+                    thread::yield_now();
+                }
+            }
+            Err(micros) => thread::sleep(Duration::from_micros(micros)),
+        }
+        server.0.kill().unwrap();
+        server.0.wait().unwrap();
+
+        assert_eq!(sandbox.open(&folder).facts(), facts_of(&folder));
+        sandbox.run(&["stop"]).success();
+    }
+}
+
+#[test]
+fn e1_a_waiting_tab_goes_at_once_on_the_click() {
+    let sandbox = Sandbox::with_timing(6000, 12000);
+    let folder = sandbox.folder("x");
+    sandbox.open(&folder);
+    let waiting = tab(&sandbox.entrance());
+    sandbox.wait_for_waiting(1);
+
+    let start = Instant::now();
+    let x = sandbox.click(&folder);
+    went_to(&waiting, &x);
+    // Well before the settle time, which only a late click has to sit out.
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn e2_a_tab_after_the_click_goes_once_things_are_quiet() {
+    let sandbox = Sandbox::with_timing(500, 8000);
+    let folder = sandbox.folder("x");
+    let x = sandbox.click(&folder);
+    let entrance = sandbox.entrance();
+
+    let start = Instant::now();
+    went_to(&tab(&entrance), &x);
+    let taken = start.elapsed();
+    assert!(taken >= Duration::from_millis(500), "{taken:?}");
+    assert!(taken < Duration::from_secs(6), "{taken:?}");
+}
+
+#[test]
+fn e3_without_a_click_the_tab_gets_the_list() {
+    let sandbox = Sandbox::with_timing(100, 600);
+    let folder = sandbox.folder("listed");
+    let address = sandbox.open(&folder);
+    let entrance = sandbox.entrance();
+
+    let start = Instant::now();
+    let reply = entrance.get();
+    assert!(start.elapsed() >= Duration::from_millis(600));
+    assert!(reply.listed().is_empty());
+    assert!(reply.body.contains(&address.path));
+    assert!(reply.body.contains(folder.to_str().unwrap()));
+}
+
+#[test]
+fn e4_a_new_tab_never_gets_an_earlier_tabs_folder() {
+    let sandbox = Sandbox::with_timing(300, 8000);
+    let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
+    let x = sandbox.click(&first);
+    let entrance = sandbox.entrance();
+    went_to(&tab(&entrance), &x);
+
+    let waiting = tab(&entrance);
+    sandbox.wait_for_waiting(1);
+    let y = sandbox.click(&second);
+    went_to(&waiting, &y);
+}
+
+/// Both tabs get the list, with exactly these folders on top.
+fn both_listed(tabs: [TcpStream; 2], clicked: &[&Address]) {
+    for stream in tabs {
+        let reply = receive(&stream).expect("a response");
+        let top = reply.listed();
+        assert_eq!(top.len(), clicked.len(), "{}", reply.body);
+        for address in clicked {
+            assert!(top.iter().any(|line| line.contains(&address.path)));
+        }
+    }
+}
+
+#[test]
+fn e5_two_close_clicks_for_two_folders_list_both() {
+    let sandbox = Sandbox::with_timing(300, 8000);
+    let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
+
+    // Both clicks, then both tabs.
+    let x = sandbox.click(&first);
+    let y = sandbox.click(&second);
+    let entrance = sandbox.entrance();
+    both_listed([tab(&entrance), tab(&entrance)], &[&x, &y]);
+
+    // Both tabs, then both clicks: neither is taken while tabs outnumber them.
+    // Those above are still unclaimed, so this needs another server.
+    sandbox.run(&["stop"]).success();
+    sandbox.open(&first);
+    let entrance = sandbox.entrance();
+    let tabs = [tab(&entrance), tab(&entrance)];
+    sandbox.wait_for_waiting(2);
+    let x = sandbox.click(&first);
+    let y = sandbox.click(&second);
+    both_listed(tabs, &[&x, &y]);
+}
+
+#[test]
+fn e6_two_tabs_for_one_click_both_list() {
+    let sandbox = Sandbox::with_timing(300, 3000);
+    let folder = sandbox.folder("x");
+    sandbox.open(&folder);
+    let entrance = sandbox.entrance();
+    let tabs = [tab(&entrance), tab(&entrance)];
+    sandbox.wait_for_waiting(2);
+    let x = sandbox.click(&folder);
+    both_listed(tabs, &[&x]);
+}
+
+#[test]
+fn e7_a_closed_tab_is_dropped() {
+    let sandbox = Sandbox::with_timing(300, 8000);
+    let folder = sandbox.folder("x");
+    sandbox.open(&folder);
+    let entrance = sandbox.entrance();
+    let closed = tab(&entrance);
+    sandbox.wait_for_waiting(1);
+    let live = tab(&entrance);
+    sandbox.wait_for_waiting(2);
+    closed.shutdown(Shutdown::Both).unwrap();
+    drop(closed);
+    sandbox.wait_for_waiting(1);
+
+    let x = sandbox.click(&folder);
+    went_to(&live, &x);
+}
+
+#[test]
+fn e8_many_waiting_tabs_leave_other_pages_answering() {
+    let sandbox = Sandbox::with_timing(300, 15000);
+    let folder = sandbox.folder("x");
+    let address = sandbox.open(&folder);
+    let entrance = sandbox.entrance();
+    let waiting: Vec<TcpStream> = (0..8).map(|_| tab(&entrance)).collect();
+    sandbox.wait_for_waiting(8);
+
+    // Far sooner than the eight, which wait the whole time.
+    let start = Instant::now();
+    for _ in 0..30 {
+        assert!(entrance.get().listed().is_empty());
+    }
+    assert_eq!(address.facts(), facts_of(&folder));
+    assert_eq!(address.get().status, 200);
+    sandbox.open(&sandbox.folder("y"));
+    assert!(start.elapsed() < Duration::from_secs(12));
+    sandbox.wait_for_waiting(8);
+    drop(waiting);
+    sandbox.wait_for_waiting(0);
+}
+
+#[test]
+fn e9_two_quick_buttons_give_the_first_tab_the_second_folder() {
+    let sandbox = Sandbox::with_timing(500, 8000);
+    let (first, second) = (sandbox.folder("a"), sandbox.folder("b"));
+    sandbox.open(&first);
+    let entrance = sandbox.entrance();
+    let tab_a = tab(&entrance);
+    sandbox.wait_for_waiting(1);
+
+    // The known limit: B's command beats A's and B's tab.
+    let b = sandbox.click(&second);
+    went_to(&tab_a, &b);
+    // The page says which folder it shows.
+    assert_eq!(b.facts(), facts_of(&second));
+    let a = sandbox.click(&first);
+    went_to(&tab(&entrance), &a);
+}
+
+#[test]
+fn requests_from_elsewhere_and_broken_ones_are_refused() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("guarded");
+    let address = sandbox.open(&folder);
+    let (port, path, key) = (address.port, &address.path, address.key());
+    let host = format!("Host: 127.0.0.1:{port}\r\n");
+    let request = |line: &str, headers: &str| format!("{line}\r\n{headers}\r\n").into_bytes();
+    let line = format!("GET {path} HTTP/1.1");
+
+    let refused = [
+        // R1.
+        (403, request(&line, "Host: example.test\r\n")),
+        (400, request(&line, "")),
+        (400, request(&line, &format!("{host}{host}"))),
+        (
+            403,
+            request(
+                &line,
+                &format!(
+                    "{host}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n"
+                ),
+            ),
+        ),
+        (
+            403,
+            request(
+                &line,
+                &format!(
+                    "{host}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: iframe\r\n"
+                ),
+            ),
+        ),
+        (
+            403,
+            request(&line, &format!("{host}Origin: http://example.test\r\n")),
+        ),
+        (405, request(&format!("POST {path} HTTP/1.1"), &host)),
+        (405, request(&format!("OPTIONS {path} HTTP/1.1"), &host)),
+        (400, request(&line, &format!("{host}Content-Length: 0\r\n"))),
+        (
+            400,
+            request(&line, &format!("{host}Transfer-Encoding: chunked\r\n")),
+        ),
+        (400, [request(&line, &host), b"body".to_vec()].concat()),
+        (400, format!("{line}\nHost: 127.0.0.1\n\n").into_bytes()),
+        (400, format!("{line}\r\n{host}X: a\rb\r\n\r\n").into_bytes()),
+        (
+            400,
+            request(&line, &format!("{host}X: {}\r\n", "a".repeat(9000))),
+        ),
+        (
+            400,
+            request(&line, &format!("{host}{}", "X: a\r\n".repeat(70))),
+        ),
+        (400, request("not a request", &host)),
+        (400, b"\x00\xff\x16\x03\x01\r\n\r\n".to_vec()),
+        // R3 without the key.
+        (
+            403,
+            request(
+                "GET / HTTP/1.1",
+                &format!(
+                    "{host}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n"
+                ),
+            ),
+        ),
+        // R2.
+        (404, request("GET / HTTP/1.1", &host)),
+        (
+            404,
+            request(&format!("GET /{}/ HTTP/1.1", "0".repeat(32)), &host),
+        ),
+        (
+            404,
+            request(&format!("GET /{}/open HTTP/1.1", "0".repeat(32)), &host),
+        ),
+        (
+            404,
+            request(&format!("GET /f{} HTTP/1.1", &path[key.len() + 3..]), &host),
+        ),
+    ];
+    for (status, bytes) in refused {
+        let shown = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).into_owned();
+        let reply = send(port, &bytes).unwrap_or_else(|| panic!("no response: {shown}"));
+        assert_eq!(reply.status, status, "{shown}");
+        assert_eq!(reply.body, "", "{shown}");
+    }
+    let unknown = get(port, &format!("/{key}/f/{}/", "0".repeat(32)));
+    assert_eq!(unknown.status, 404);
+    assert!(
+        unknown.body.contains("Run `branchpeek`"),
+        "{}",
+        unknown.body
+    );
+
+    // R3 with the key, and a forwarded port.
+    let served = [
+        request(
+            &line,
+            &format!(
+                "{host}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n"
+            ),
+        ),
+        request(&line, "Host: localhost:9\r\n"),
+    ];
+    for bytes in served {
+        assert_eq!(send(port, &bytes).expect("a response").status, 200);
+    }
+
+    // Split into pieces that arrive apart, it is still one request.
+    let whole = request(&line, &host);
+    for size in [1, 7] {
+        let mut stream = connect(port);
+        stream.set_nodelay(true).unwrap();
+        for piece in whole.chunks(size) {
+            stream.write_all(piece).unwrap();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(receive(&stream).expect("a response").status, 200);
+    }
+
+    // Given up half way, or never begun.
+    for part in [&whole[..0], &whole[..5], &whole[..whole.len() - 1]] {
+        let mut stream = connect(port);
+        stream.write_all(part).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        assert!(receive(&stream).is_none());
+    }
+    assert_eq!(address.facts(), facts_of(&folder));
+}
+
+#[test]
+fn a_request_that_is_too_slow_is_dropped() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("slow");
+    let address = sandbox.open(&folder);
+
+    let start = Instant::now();
+    let mut stream = connect(address.port);
+    stream.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+    // A trickle must not push the one deadline back.
+    let mut trickle = stream.try_clone().unwrap();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            while start.elapsed() < Duration::from_secs(8) && trickle.write_all(b"a").is_ok() {
+                thread::sleep(Duration::from_millis(200));
+            }
+        });
+        assert!(receive(&stream).is_none());
+        let taken = start.elapsed();
+        assert!(taken >= Duration::from_secs(4), "{taken:?}");
+        assert!(taken < Duration::from_secs(8), "{taken:?}");
+        // Ends the trickle.
+        let _ = stream.shutdown(Shutdown::Both);
+    });
+    assert_eq!(address.facts(), facts_of(&folder));
+}
