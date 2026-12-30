@@ -47,6 +47,15 @@ const homePath = () => ["", "home", `zed${random(6)}`, "notes"].join("/");
 const privateAddress = () => [10, 11, 12, 13].join(".");
 const tailnet = () => ["box", `tail${random(6)}`, "ts", "net"].join(".");
 
+// Runs the command itself. CI sets SCAN_REV, so it is never just inherited.
+function command(root: string, rev?: string) {
+  const script = join(import.meta.dirname, "..", "scripts", "scan.ts");
+  const env = { ...process.env };
+  delete env.SCAN_REV;
+  if (rev) env.SCAN_REV = rev;
+  return spawnSync(process.execPath, [script, root], { encoding: "utf8", env });
+}
+
 function git(root: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: root,
@@ -142,6 +151,39 @@ test("S4: a secret added and then removed", async () => {
     [`github-pat  commit ${id} old file.txt:2`],
     [secret],
   );
+});
+
+test("a file name that only history holds", async () => {
+  const root = repository();
+  const secret = token();
+  write(root, secret, "");
+  const id = commit(root);
+  rmSync(join(root, secret));
+  commit(root);
+  await expectFindings(
+    root,
+    [`github-pat  commit ${id} <hidden path 1> (file name)`],
+    [secret],
+  );
+});
+
+test("gitleaks sees the extensions its rules need", async () => {
+  const root = repository();
+  write(root, "key.p12", "stand-in\n");
+  const id = commit(root);
+  await expectFindings(root, [
+    "pkcs12-file  key.p12:1",
+    `pkcs12-file  commit ${id} key.p12:1`,
+  ]);
+});
+
+test("SCAN_REV chooses the revision the command scans", () => {
+  const root = repository();
+  const base = git(root, "rev-parse", "HEAD");
+  commit(root, `Change\n\n${privateAddress()}`);
+  const limited = command(root, base);
+  assert.equal(limited.status, 0, limited.stdout);
+  assert.equal(command(root).status, 1);
 });
 
 test("a secret made up in a merge commit, then removed", async () => {
@@ -265,10 +307,7 @@ test("S8: a shallow clone, an unknown revision, no repository", async () => {
     assert.equal(code, 2);
     assert.match(output.join("\n"), reason);
   }
-  const script = join(import.meta.dirname, "..", "scripts", "scan.ts");
-  const run = spawnSync(process.execPath, [script, clone], {
-    encoding: "utf8",
-  });
+  const run = command(clone);
   assert.equal(run.status, 2);
   assert.match(run.stdout, /shallow clone/);
 });

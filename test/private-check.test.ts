@@ -45,6 +45,8 @@ test("catches home paths", () => {
     `first\\n${unix("home", "zed")}`,
     win("\\", "zed"),
     win("\\\\", "zed"),
+    `first\\n${win("\\", "zed")}`,
+    `first\\t${win("\\\\", "zed")}`,
   ]);
 });
 
@@ -102,6 +104,7 @@ test("catches personal email addresses", () => {
     mail("zed.q+tag", host("mail", "dev")),
     mail("zed", host("notexample", "com")),
     mail("other", host("anthropic", "com")),
+    mail("zed", host("12", "34", "mail", "dev")),
   ]);
 });
 
@@ -125,6 +128,8 @@ test("allows the vendored contact only in vendored folders", () => {
   const contact = mail("contact", host("bmadcode", "com"));
   for (const path of [".agents/a.toml", ".claude/a.toml", "_bmad/a.toml"]) {
     allowed([contact], { path });
+    const other = mail("zed", host("mail", "dev"));
+    assert.deepEqual(rules(other, { path }), ["personal-email"]);
   }
   for (const path of [undefined, "README.md", "docs/_bmad/a.toml"]) {
     assert.deepEqual(rules(contact, { path }), ["personal-email"]);

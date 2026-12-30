@@ -237,7 +237,9 @@ function secretHits(pieces: Piece[], binary: string): Hit[] {
     // Numbered names, so that gitleaks' own path allowlist skips nothing.
     // The leading newline stops it from skipping a file as binary.
     for (const [index, piece] of pieces.entries()) {
-      const extension = extname(piece.path).toLowerCase();
+      // Only for contents: a .p12 name alone would hide its own path.
+      const extension =
+        piece.part === "content" ? extname(piece.path).toLowerCase() : "";
       const kept = KEPT_EXTENSIONS.has(extension) ? extension : ".txt";
       writeFileSync(join(source, `${index}${kept}`), `\n${piece.text}`);
     }

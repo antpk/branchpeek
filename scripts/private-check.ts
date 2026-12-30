@@ -9,7 +9,7 @@ export type ScanOptions = { path?: string; words?: string[] };
 // The lookbehind skips folders that are merely called "home" inside a longer path
 // or URL, but still catches a path written right after an escaped newline or tab.
 const HOME_PATH =
-  /(?:(?:(?<![\p{L}\p{N}_.-])|(?<=\\[nrt]))\/(?:home|Users)\/|(?<![\p{L}\p{N}])[A-Za-z]:\\{1,2}[Uu]sers\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu;
+  /(?:(?:(?<![\p{L}\p{N}_.-])|(?<=\\[nrt]))\/(?:home|Users)\/|(?:(?<![\p{L}\p{N}])|(?<=\\[nrt]))[A-Za-z]:\\{1,2}[Uu]sers\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu;
 const PLACEHOLDER_NAMES = new Set(["user", "you", "runner"]);
 
 const IPV4 = /(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)/g;
@@ -44,7 +44,7 @@ function isPersonalEmail(local: string, domain: string, path: string): boolean {
   const host = domain.toLowerCase();
   const address = `${local.toLowerCase()}@${host}`;
   // A package version with a suffix, such as name@1.2.3-rc.next, is not an address.
-  if (/^\d+\.\d+\./.test(host)) return false;
+  if (/^\d+\.\d+\.\d+-/.test(host)) return false;
   if (ALLOWED_DOMAIN.test(host) || ALLOWED_ADDRESSES.has(address)) return false;
   const vendored = VENDORED_FOLDERS.some((folder) => path.startsWith(folder));
   return !(vendored && address === VENDORED_CONTACT);

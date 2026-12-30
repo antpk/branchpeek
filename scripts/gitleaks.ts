@@ -51,7 +51,8 @@ export async function ensureGitleaks(
     if (!response.ok) throw new ScanError(`HTTP ${response.status}`);
     archive = Buffer.from(await response.arrayBuffer());
   } catch (error) {
-    const reason = error instanceof ScanError ? error.message : "no connection";
+    const reason =
+      error instanceof ScanError ? error.message : "could not fetch";
     throw new ScanError(`gitleaks download failed: ${reason}`);
   }
   if (createHash("sha256").update(archive).digest("hex") !== expected) {

@@ -8,9 +8,9 @@ baseline_revision: 'f687b706846ed81a88a9fd8e5ed9c9dd17f400af'
 route: 'full'
 route_source: 'pinned'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'thorough'
+review_source: 'pinned'
+lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-alignment']
 review_loop_iteration: 0
 context: ['docs/plan.md']
 ---
@@ -85,6 +85,45 @@ context: ['docs/plan.md']
 - 2026-12-30: the owner changed the language: Rust for the git reader, server and command; TypeScript for the page only. Intent, constraints, tasks and design notes were rewritten. Kept from the TypeScript skeleton: Biome config, page placeholder, Node pin, CI workflow, scanner choice and matrix S1 to S8.
 
 ## Review Triage Log
+
+### Pass 1: Helium (B adversarial, E edge cases, V verification gaps, I intent alignment)
+
+Verdicts: high 0, medium 5, low 8, false 19, maybe-false 0.
+
+| Finding | Claim | Verdict | Route | Evidence or action |
+|---|---|---|---|---|
+| B1/E1 | Octal escapes in quoted paths decoded byte by byte | false | reject | With `core.quotePath=false` git writes non-ASCII raw; only ASCII control characters are escaped. |
+| B2 | Very large history breaks `git` output or the temp folder | false | reject | It stops with exit 2 and a reason; nothing near that size exists. |
+| B3 | Unguarded file reads; binary read as UTF-8 | false | reject | A vanished or unreadable file gives exit 2; ASCII secrets survive UTF-8 decoding; UTF-16 is a recorded limit. |
+| B4/E5 | NUL byte in a commit message shifts records | false | reject | Tried: git refuses to create such a commit, from `commit` and from `hash-object`. |
+| B5 | Windows path after an escaped newline is missed | low | patch | The lookbehind rejected the `n`. Fixed, with a test. |
+| B6/E8 | Every fetch failure reported as no connection | low | patch | One message changed to 'could not fetch'. |
+| B7a | No Windows scanner download | false | reject | Only Linux CI is in scope; the message names the missing platform. |
+| B7b/E7 | A damaged cached binary is not downloaded again | low | reject | Extraction is renamed into place only after the checksum; a damaged copy fails loudly. |
+| B8 | No test for `SCAN_REV`, quoted paths or `ALLOWED` | medium | patch | `SCAN_REV` test added (see V4); quoted paths see V2; `ALLOWED` is empty. |
+| B9 | No CI concurrency group | low | reject | Only costs runner time. |
+| B10 | `package-lock.json` missing | false | reject | Committed; it was left out of the review diff on purpose. |
+| B11 | `cp` is not portable to Windows | false | reject | Linux only for now. |
+| E2 | Address at a numeric subdomain skips the email rule | low | patch | Version exemption narrowed to `N.N.N-`, with a test. |
+| E3 | gitleaks may write `null` | false | reject | It writes `[]`: the clean-repository test passes through `found.map`. |
+| E4 | File changes between `lstat` and read | false | reject | Same as B3: exit 2. |
+| E6 | Hunk header without a line number | false | reject | git always writes `+<line>`. |
+| E9 | Empty checksum argument | false | reject | Only tests pass it, and it still fails. |
+| V1 | History file names never asserted | medium | patch | Test added. |
+| V2 | Quoted paths and control characters untested | low | reject | Such names are unlikely here; code unchanged. |
+| V3 | Kept extensions never exercised | medium | patch | `.p12` test added; it also showed `.p12` paths printing as hidden, fixed by keeping extensions for contents only. |
+| V4 | `SCAN_REV` not tested from the command line | medium | patch | Test added; tests now set or remove the variable. |
+| V5 | HTTP error branch untested | low | reject | Fails loudly either way. |
+| I1 | Lockfile not in diff | false | reject | Same as B10. |
+| I2 | Embed test reads the debug binary, not release | false | reject | The acceptance criterion names the Rust tests; `black_box` applies to both. |
+| I3 | Tests call `scan()`, not the command | medium | patch | Covered by V4; `npm run check` runs the command with the default folder. |
+| I4 | No test of `npm run check` failing fast | false | reject | The steps are chained with `&&`. |
+| I5 | `_bmad-output` not in the vendored list | false | reject | It is this project's writing, not vendored, so no allowance is wanted. |
+| I6 | No test that vendored folders are still scanned | low | patch | One assertion per vendored folder. |
+| I7 | Identity finding has no line | false | reject | It names the commit and the role. |
+| I8 | `docs/private/` ignore rule not in diff | false | reject | Already in `.gitignore` at the baseline. |
+| I9 | Binary files read as UTF-8 | false | reject | Same as B3. |
+| I10 | Scanner errors exit 2 | false | reject | Non-zero, as S8 asks. |
 
 ## Design Notes
 
