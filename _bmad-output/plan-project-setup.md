@@ -3,7 +3,7 @@ title: 'Project setup: skeleton, one check command, CI, secret and private-detai
 type: chore
 ticket: ''
 created: '2026-12-30'
-status: in-progress
+status: in-review
 baseline_revision: 'f687b706846ed81a88a9fd8e5ed9c9dd17f400af'
 route: 'full'
 route_source: 'pinned'
@@ -56,15 +56,15 @@ context: ['docs/plan.md']
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `page/index.html`, `page/src/main.ts`, `page/tsconfig.json` -- placeholder page, built to `page/dist/`
-- [ ] `package.json`, `tsconfig.json`, `biome.json`, `test/page.test.ts` -- page build, types, tests, `check`
-- [ ] `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `src/lib.rs`, `src/main.rs` -- library and binary, `--version`
-- [ ] `tests/embedded_page.rs` -- the built page is inside the program
-- [ ] `scripts/private-check.ts`, `test/private-check.test.ts` -- private-detail rules
-- [ ] `scripts/gitleaks.ts`, `scripts/scan.ts`, `test/scan.test.ts` -- pinned scanner, scan of files and history
-- [ ] `.github/workflows/ci.yml`, `.gitignore` -- toolchain, `npm run check`, ignore `target/`
-- [ ] `docs/plan.md`, `README.md` -- record choices and commands
-- [ ] `AGENTS.md` -- via `bmad-project-context`
+- [x] `page/index.html`, `page/src/main.ts`, `page/tsconfig.json` -- placeholder page, built to `page/dist/`
+- [x] `package.json`, `tsconfig.json`, `biome.json`, `test/page.test.ts` -- page build, types, tests, `check`
+- [x] `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `src/lib.rs`, `src/main.rs` -- library and binary, `--version`
+- [x] `tests/embedded_page.rs` -- the built page is inside the program
+- [x] `scripts/private-check.ts`, `test/private-check.test.ts` -- private-detail rules
+- [x] `scripts/gitleaks.ts`, `scripts/scan.ts`, `test/scan.test.ts` -- pinned scanner, scan of files and history
+- [x] `.github/workflows/ci.yml`, `.gitignore` -- toolchain, `npm run check`, ignore `target/`
+- [x] `docs/plan.md`, `README.md` -- record choices and commands
+- [x] `AGENTS.md` -- via `bmad-project-context`
 
 **Acceptance Criteria:**
 - WHEN `npm run check` runs on the skeleton, the system shall run the page build, Rust format, clippy with warnings as errors, Rust tests, page types, lint, formatting and tests, the release build and the scan, and exit 0.
@@ -76,6 +76,9 @@ context: ['docs/plan.md']
 ## Implementation Notes
 
 - The hub thread agreed the intent and asked for a report only when blocked or finished, so checkpoint 1 was not held.
+- The owner allowed Sonnet subagents for a limited time, so building was split into small tasks given to fresh Sonnet subagents. Only the first, replaced TypeScript skeleton was built by a local model.
+- The scan compares a merge commit with its first parent, ignores `gitleaks:allow` comments and repository gitleaks config, and gives gitleaks numbered copies. No finding needed an allowance.
+- Not scanned: tag messages, tag and branch names, git notes, signature headers, staged content that differs from the working file, submodule contents, UTF-16 and compressed content.
 
 ## Plan Change Log
 
