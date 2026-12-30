@@ -12,6 +12,8 @@ Status: agreed on 30 December 2026.
 - Runs on the machine that holds the code. Opens from a T3 Code project action, or in a browser.
 - A desktop app comes last: a thin window around the same page.
 - Licence: MIT.
+- Rust for the git reader, the local server and the `branchpeek` command. TypeScript for the page only: the tree and diff components run in a browser.
+- The page is built first and embedded in the program. A user installs one file and needs no Node, it is light while running in the background, and it fits Tauri for the desktop app.
 - Uses the ready-made `@pierre/trees` and `@pierre/diffs` components (Apache 2.0).
 - Planning and reviews use the BMad Method.
 - Not included: comments, AI, committing, an inbox.
