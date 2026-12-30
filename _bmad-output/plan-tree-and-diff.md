@@ -79,6 +79,7 @@ The hub's brief stands for plan approval: it asks for a working version and scre
 - The component's blocked `<style>` elements carried the theme colours, so `style.css` supplies them as variables.
 - Added beyond the plan: a "Whole file" button (`e`), since the component's expand controls cannot be reached by keyboard.
 - Measured with 50,000 files: list 1.0 to 1.3 MB and about 0.2 s; tree shown in 0.9 s; scrolling at 60 frames a second.
+- 2026-12-30, the entrance (replaces the rules of the part 3 plan): `/open` answers at once with a small page whose script (`open.js`) asks `enter`; only those requests are tabs. A tab counts clicks from 10 s before it arrived. Unused clicks of one folder: go at once (oldest tab first). Of two or more: list. Only used ones: follow the newest after 1 s. None: list after 2 s. A tab showing the list asks `listen/<mark>` once and is moved by a click made within a minute. One clicked folder never ends in the list, so abandoned connections only cost 1 s. A ninth waiting tab pushes out the oldest, which is answered without taking a click.
 
 ## Plan Change Log
 

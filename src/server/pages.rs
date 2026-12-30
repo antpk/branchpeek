@@ -3,9 +3,10 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use super::api::Text;
 use super::entrance::FolderId;
 use super::state::{Key, id_hex};
-use crate::git::identify;
+use crate::git::{Named, identify};
 
 /// What a request target asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -13,7 +14,13 @@ pub enum Route<'a> {
     Script,
     Style,
     Licences,
-    Entrance,
+    OpenScript,
+    /// The entrance: the page that says it is opening, then what its script
+    /// asks: where to go, and, after a list, the next click. The number is as
+    /// sent.
+    Opening,
+    Enter,
+    Listen(&'a str),
     List,
     /// The folder address without its trailing slash, the folder page, and its
     /// data. The id is as sent.
@@ -41,6 +48,7 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         "/main.js" => Some(Route::Script),
         "/style.css" => Some(Route::Style),
         "/licenses.txt" => Some(Route::Licences),
+        "/open.js" => Some(Route::OpenScript),
         _ => None,
     };
     if let Some(route) = open {
@@ -56,7 +64,9 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
     }
     let route = match rest {
         Some("") => Route::List,
-        Some("open") => Route::Entrance,
+        Some("open") => Route::Opening,
+        Some("enter") => Route::Enter,
+        Some(rest) if rest.starts_with("listen/") => Route::Listen(&rest[7..]),
         Some(rest) => match rest.strip_prefix("f/").map(|f| f.split_once('/')) {
             Some(Some((id, ""))) => Route::Page(id),
             Some(Some((id, data))) => match self::data(data) {
@@ -93,9 +103,17 @@ pub fn folder_address(key: &Key, id: FolderId) -> String {
     format!("/{}/f/{}/", key.as_str(), id_hex(id))
 }
 
-/// The list of open folders, the `clicked` ones first in their order. It reads
-/// their repositories' files, so call it without holding the state.
-pub fn list(key: &Key, open: &[(FolderId, PathBuf)], clicked: &[FolderId]) -> String {
+/// One open folder, as a list shows it.
+struct Entry {
+    url: String,
+    named: Option<Named>,
+    path: String,
+    clicked: bool,
+}
+
+/// The open folders, the `clicked` ones first in their order. It reads their
+/// repositories' files, so call it without holding the state.
+fn entries(key: &Key, open: &[(FolderId, PathBuf)], clicked: &[FolderId]) -> Vec<Entry> {
     let mut others: Vec<(&Path, FolderId)> = open
         .iter()
         .filter(|(id, _)| !clicked.contains(id))
@@ -104,34 +122,96 @@ pub fn list(key: &Key, open: &[(FolderId, PathBuf)], clicked: &[FolderId]) -> St
     others.sort();
     let top = clicked.iter().filter_map(|&id| {
         let (_, path) = open.iter().find(|(open, _)| *open == id)?;
-        Some((path.as_path(), id, " (just clicked)"))
+        Some((path.as_path(), id, true))
     });
-    let items: String = top
-        .chain(others.into_iter().map(|(path, id)| (path, id, "")))
-        .map(|(path, id, note)| {
-            let named = identify(path).map_or_else(String::new, |named| {
-                let repository = named.repository.to_string_lossy();
-                let branch = named.branch.to_string_lossy();
-                format!(" — {}", escape_html(&format!("{repository} · {branch}")))
-            });
-            format!(
-                "<li><a href=\"{}\">{}</a>{named}{note}</li>\n",
-                folder_address(key, id),
-                escape_html(&shown(path))
-            )
+    top.chain(others.into_iter().map(|(path, id)| (path, id, false)))
+        .map(|(path, id, clicked)| Entry {
+            url: folder_address(key, id),
+            named: identify(path),
+            path: shown(path),
+            clicked,
+        })
+        .collect()
+}
+
+/// A whole page with our style sheet. `head` and `body` are ready HTML.
+fn document(title: &str, head: &str, body: &str) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>{title}</title>\n<link rel=\"stylesheet\" href=\"/style.css\">\n{head}</head>\n\
+         <body class=\"plain\">\n{body}</body>\n</html>\n"
+    )
+}
+
+/// The page at the entrance, the same for everyone: its script does the rest.
+pub fn opening() -> String {
+    document(
+        "Branchpeek: opening",
+        "<script type=\"module\" src=\"/open.js\"></script>\n",
+        "<p id=\"opening\" role=\"status\">Opening\u{2026}</p>\n",
+    )
+}
+
+/// The list of open folders as a page. Call it without holding the state.
+pub fn list(key: &Key, open: &[(FolderId, PathBuf)]) -> String {
+    let items: String = entries(key, open, &[])
+        .into_iter()
+        .map(|entry| {
+            let path = escape_html(&entry.path);
+            let text = match entry.named {
+                Some(named) => {
+                    let repository = named.repository.to_string_lossy();
+                    let branch = named.branch.to_string_lossy();
+                    format!(
+                        "<span class=\"folder-name\">{}</span><span class=\"folder-path\">{path}</span>",
+                        escape_html(&format!("{repository} \u{b7} {branch}"))
+                    )
+                }
+                None => format!("<span class=\"folder-name\">{path}</span>"),
+            };
+            format!("<li><a href=\"{}\">{text}</a></li>\n", entry.url)
         })
         .collect();
     let content = if items.is_empty() {
         "<p>No folder is open. Run <code>branchpeek</code> in one, then reload.</p>\n".to_owned()
     } else {
-        format!("<ul>\n{items}</ul>\n")
+        format!("<ul class=\"folders\">\n{items}</ul>\n")
     };
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>Branchpeek: open folders</title>\n</head>\n<body>\n\
-         <h1>Open folders</h1>\n{content}</body>\n</html>\n"
+    document(
+        "Branchpeek: open folders",
+        "",
+        &format!("<h1>Open folders</h1>\n{content}"),
     )
+}
+
+/// The list for the entrance's script, the `clicked` folders first. `since` is
+/// what the script listens from. Call it without holding the state.
+pub fn list_json(
+    key: &Key,
+    open: &[(FolderId, PathBuf)],
+    clicked: &[FolderId],
+    since: u64,
+) -> String {
+    let text = |text: &[u8]| Text(text).to_string();
+    let items: Vec<String> = entries(key, open, clicked)
+        .into_iter()
+        .map(|entry| {
+            let (repository, branch) = entry
+                .named
+                .map(|named| (named.repository, named.branch))
+                .unwrap_or_default();
+            format!(
+                "{{\"url\":{},\"repository\":{},\"branch\":{},\"path\":{},\"clicked\":{}}}",
+                text(entry.url.as_bytes()),
+                text(repository.as_bytes()),
+                text(branch.as_bytes()),
+                text(entry.path.as_bytes()),
+                entry.clicked,
+            )
+        })
+        .collect();
+    format!("{{\"list\":[{}],\"since\":{since}}}", items.join(","))
 }
 
 /// A path as text; bytes that are not UTF-8 are replaced.
@@ -179,11 +259,15 @@ mod tests {
         assert_eq!(route("/main.js?v=1", key), (Route::Script, false));
         assert_eq!(route("/style.css", key), (Route::Style, false));
         assert_eq!(route("/licenses.txt", key), (Route::Licences, false));
+        assert_eq!(route("/open.js", key), (Route::OpenScript, false));
         for (rest, expected) in [
             ("/", Route::List),
             ("/?a=/b", Route::List),
-            ("/open", Route::Entrance),
-            ("/open?x", Route::Entrance),
+            ("/open", Route::Opening),
+            ("/open?x", Route::Opening),
+            ("/enter", Route::Enter),
+            ("/listen/12", Route::Listen("12")),
+            ("/listen", Route::Missing),
             ("/f/ab", Route::Bare("ab")),
             ("/f/ab/", Route::Page("ab")),
             ("/f/ab/facts?x", Route::Data("ab", Data::Facts)),
@@ -201,7 +285,7 @@ mod tests {
             let target = format!("/{k}{rest}");
             assert_eq!(route(&target, key), (expected, true), "{rest}");
         }
-        for target in ["/", "/open", "/x/open", "//open", "/main.js/"] {
+        for target in ["/", "/open", "/x/open", "/x/enter", "//open", "/main.js/"] {
             assert_eq!(route(target, key), (Route::Missing, false), "{target}");
         }
     }
@@ -219,7 +303,7 @@ mod tests {
         let temp = Temp::new("list");
         let key = &temp.1;
         let mut folders = Folders::default();
-        assert!(list(key, &[], &[]).contains("No folder is open"));
+        assert!(list(key, &[]).contains("No folder is open"));
 
         for name in ["a<&\"'>", "b", "c"] {
             fs::create_dir(temp.0.join(name)).unwrap();
@@ -234,12 +318,21 @@ mod tests {
             .iter()
             .map(|(id, path)| (id, path.to_owned()))
             .collect();
-        let page = list(key, &open, &[c, b]);
-        assert!(page.contains("/c</a> — c · &lt;i&gt;&amp; (just clicked)</li>"));
-        let at = |id| page.find(&folder_address(key, id)).unwrap();
-        assert!(at(c) < at(b) && at(b) < at(a));
+        let page = list(key, &open);
+        assert!(page.contains("<span class=\"folder-name\">c \u{b7} &lt;i&gt;&amp;</span>"));
         assert_eq!(page.matches("<li>").count(), 3);
-        assert!(page.contains("/a&lt;&amp;&quot;&#39;&gt;</a>"));
+        assert!(page.contains("/a&lt;&amp;&quot;&#39;&gt;</span></a>"));
+
+        let json = list_json(key, &open, &[c, b], 7);
+        let at = |id| json.find(&folder_address(key, id)).unwrap();
+        assert!(at(c) < at(b) && at(b) < at(a));
+        assert!(
+            json.contains("\"repository\":\"c\",\"branch\":\"\\u003ci>&\""),
+            "{json}"
+        );
+        assert!(json.contains("a\\u003c&\\\"'>\""), "{json}");
+        assert_eq!(json.matches("\"clicked\":true").count(), 2);
+        assert!(json.ends_with("\"since\":7}"));
         assert!(page.contains("<title>"));
     }
 }

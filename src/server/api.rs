@@ -493,7 +493,7 @@ fn number(text: &str) -> Option<u64> {
 
 /// Bytes as a JSON string. Bytes that are not UTF-8 are shown as `\xNN`; `<`
 /// is escaped too, so that no content can look like markup.
-struct Text<'a>(&'a [u8]);
+pub(super) struct Text<'a>(pub(super) &'a [u8]);
 
 impl std::fmt::Display for Text<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -21,6 +21,12 @@ test("the built page loads its script and style, and nothing else", () => {
   assert.ok(built("style.css"));
 });
 
+test("the entrance's script is small and apart", () => {
+  const script = built("open.js");
+  assert.ok(script.length < 5000, `${script.length} bytes`);
+  assert.ok(built("main.js").length > 100 * script.length);
+});
+
 test("the notices cover the components, the grammars and the crate", () => {
   const notices = built("notices.txt");
   for (const heading of [

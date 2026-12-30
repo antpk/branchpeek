@@ -44,7 +44,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use self::entrance::{Decision, Entrance, FolderId, Timing};
+use self::entrance::{Decision, Entrance, FolderId, TabId, Timing};
 use self::http::{Connection, ReadError, Response, Status};
 use self::pages::Route;
 use self::state::{Folders, Key, StateDir};
@@ -60,6 +60,7 @@ const MAX_CONTROL: usize = 8 * 1024;
 const POLL: Duration = Duration::from_millis(100);
 const HTML: &str = "text/html; charset=utf-8";
 const TEXT: &str = "text/plain; charset=utf-8";
+const JSON: &str = "application/json";
 
 /// How [`serve`] ended. A server that runs never returns: it ends with its
 /// process.
@@ -222,14 +223,22 @@ fn page(shared: &Shared, mut stream: TcpStream) {
     let response = match http::read_request(&mut stream, WEB_TIME) {
         Ok(request) => {
             let (route, right_key) = pages::route(&request.target, &shared.key);
+            // Only our own page asks these, so no other site may.
+            let right_key = right_key && !matches!(route, Route::Enter | Route::Listen(_));
             match http::check(&request, right_key) {
                 Err(http::Refusal::Forbidden) => Response::empty(Status::Forbidden),
                 Err(http::Refusal::Method) => Response::empty(Status::MethodNotAllowed),
-                Ok(()) if route == Route::Entrance => match enter(shared, &stream) {
-                    Some(response) => response,
-                    None => return,
-                },
-                Ok(()) => respond(shared, &route),
+                Ok(()) => {
+                    let answer = match route {
+                        Route::Enter => enter(shared, &stream),
+                        Route::Listen(since) => listen(shared, &stream, since),
+                        _ => Some(respond(shared, &route)),
+                    };
+                    let Some(response) = answer else {
+                        return;
+                    };
+                    response
+                }
             }
         }
         Err(ReadError::Bad) => Response::empty(Status::BadRequest),
@@ -240,7 +249,7 @@ fn page(shared: &Shared, mut stream: TcpStream) {
     }
 }
 
-/// Every route but the entrance.
+/// Every route that is answered at once.
 fn respond(shared: &Shared, route: &Route) -> Response {
     let found = |id: &str| -> Option<(FolderId, PathBuf)> {
         let id = pages::parse_id(id)?;
@@ -256,16 +265,24 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             crate::STYLE_CSS,
         )),
         Route::Licences => Some(Response::content(TEXT, crate::NOTICES)),
-        Route::List => Some(Response::content(
-            HTML,
-            pages::list(&shared.key, &open_folders(&shared.lock()), &[]),
+        Route::OpenScript => Some(Response::content(
+            "text/javascript; charset=utf-8",
+            crate::OPEN_JS,
         )),
+        Route::Opening => Some(Response::content(HTML, pages::opening())),
+        Route::List => {
+            // Taken first, so that the state is not held while the list is made.
+            let open = open_folders(&shared.lock());
+            Some(Response::content(HTML, pages::list(&shared.key, &open)))
+        }
         Route::Bare(id) => {
             found(id).map(|(id, _)| Response::redirect(pages::folder_address(&shared.key, id)))
         }
         Route::Page(id) => found(id).map(|_| Response::content(HTML, crate::INDEX_HTML)),
         Route::Data(id, ref data) => return api::respond(shared, pages::parse_id(id), data),
-        Route::Entrance | Route::Missing => return Response::empty(Status::NotFound),
+        Route::Enter | Route::Listen(_) | Route::Missing => {
+            return Response::empty(Status::NotFound);
+        }
     };
     response.unwrap_or_else(|| Response {
         status: Status::NotFound,
@@ -282,49 +299,81 @@ fn open_folders(state: &State) -> Vec<(FolderId, PathBuf)> {
     folders.map(|(id, path)| (id, path.to_owned())).collect()
 }
 
-/// Holds a new tab until the entrance decides. `None` if the tab closed.
+/// Holds a new tab until the entrance decides, then says where to go or what
+/// to list. `None` if the tab closed.
 fn enter(shared: &Shared, stream: &TcpStream) -> Option<Response> {
     let mut state = shared.lock();
-    let arrived = state.entrance.arrive(shared.now());
+    let tab = state.entrance.arrive(shared.now());
     shared.changed.notify_all();
-    let clicked = match arrived {
-        Err(clicked) => clicked,
-        Ok(tab) => loop {
-            let now = shared.now();
-            match state.entrance.evaluate(tab, now) {
-                Decision::Go(id) => {
-                    shared.changed.notify_all();
-                    let address = pages::folder_address(&shared.key, id);
-                    return Some(Response::redirect(address));
-                }
-                Decision::List(clicked) => {
-                    shared.changed.notify_all();
-                    break clicked;
-                }
-                Decision::Wait(until) => {
-                    let time = until.saturating_sub(now).min(POLL);
-                    let (waited, _) = shared
-                        .changed
-                        .wait_timeout(state, time)
-                        .unwrap_or_else(PoisonError::into_inner);
-                    drop(waited);
-                    // Checked after waking and before deciding, so that a closed
-                    // tab does not take the click that woke it.
-                    let open = still_open(stream);
-                    state = shared.lock();
-                    if !open {
-                        state.entrance.leave(tab);
-                        shared.changed.notify_all();
-                        return None;
-                    }
-                }
-            }
-        },
+    let (state, decision) = hold(shared, stream, state, tab)?;
+    let clicked = match decision {
+        Decision::Go(id) => return Some(go(shared, id)),
+        Decision::List(clicked) => clicked,
+        _ => Vec::new(),
     };
+    // The mark and the list are of one moment: a later click is heard.
+    let since = state.entrance.mark();
     let open = open_folders(&state);
     drop(state);
-    let page = pages::list(&shared.key, &open, &clicked);
-    Some(Response::content(HTML, page))
+    let list = pages::list_json(&shared.key, &open, &clicked, since);
+    Some(Response::content(JSON, list))
+}
+
+/// Holds a tab that shows the list until a click made after `since` sends it
+/// somewhere, or for a minute.
+fn listen(shared: &Shared, stream: &TcpStream, since: &str) -> Option<Response> {
+    let Ok(since) = since.parse() else {
+        return Some(Response::empty(Status::NotFound));
+    };
+    let mut state = shared.lock();
+    let tab = state.entrance.listen(since, shared.now());
+    shared.changed.notify_all();
+    let decision = hold(shared, stream, state, tab)?.1;
+    Some(match decision {
+        Decision::Go(id) => go(shared, id),
+        _ => Response::content(JSON, "{\"wait\":false}"),
+    })
+}
+
+fn go(shared: &Shared, id: FolderId) -> Response {
+    // A folder's address has nothing to escape.
+    let address = pages::folder_address(&shared.key, id);
+    Response::content(JSON, format!("{{\"go\":\"{address}\"}}"))
+}
+
+/// Waits until the entrance decides about `tab`. `None` if it closed first.
+fn hold<'a>(
+    shared: &'a Shared,
+    stream: &TcpStream,
+    mut state: MutexGuard<'a, State>,
+    tab: TabId,
+) -> Option<(MutexGuard<'a, State>, Decision)> {
+    loop {
+        let now = shared.now();
+        match state.entrance.evaluate(tab, now) {
+            Decision::Wait(until) => {
+                let time = until.saturating_sub(now).min(POLL);
+                let (waited, _) = shared
+                    .changed
+                    .wait_timeout(state, time)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(waited);
+                // Checked after waking and before deciding, so that a closed
+                // tab does not take the click that woke it.
+                let open = still_open(stream);
+                state = shared.lock();
+                if !open {
+                    state.entrance.leave(tab);
+                    shared.changed.notify_all();
+                    return None;
+                }
+            }
+            decision => {
+                shared.changed.notify_all();
+                return Some((state, decision));
+            }
+        }
+    }
 }
 
 /// Whether the other side still waits, without blocking. Anything it sends after

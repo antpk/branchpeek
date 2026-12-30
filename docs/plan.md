@@ -48,7 +48,7 @@ It also showed two timing problems, because T3 Code opens the page as soon as th
 1. **First click: error page.** The server was not ready yet. A reload fixed it.
 2. **Second click: old information.** The page loaded before the running server was told about the new click, so it could show the wrong branch.
 
-What part 3 built for them, tested with made-up clicks and not yet with T3 Code: the server stays in the background, and the fixed address is an entrance that sends a new tab to the folder of its press, or lists the open folders when unsure.
+What part 3 built for them, tested with made-up clicks and not yet with T3 Code: the server stays in the background, and the fixed address is an entrance that sends a new tab to the folder of its press, or lists the open folders when unsure. Since part 4 the entrance is a small page whose script asks where to go, so only a tab that runs it counts.
 
 ## Notes for later parts
 

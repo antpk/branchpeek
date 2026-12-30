@@ -72,8 +72,9 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 const result = await build({
   absWorkingDir: root,
-  entryPoints: ["page/src/main.ts"],
-  outfile: "page/dist/main.js",
+  // Two separate files: the entrance's script needs none of the page's.
+  entryPoints: ["page/src/main.ts", "page/src/open.ts"],
+  outdir: "page/dist",
   bundle: true,
   format: "esm",
   target: "es2022",
@@ -86,7 +87,14 @@ const result = await build({
   logLevel: "warning",
 });
 
-// One file: nothing may be left for the page to fetch from elsewhere.
+const opener = result.metafile.outputs["page/dist/open.js"];
+if (
+  !opener ||
+  Object.keys(opener.inputs).some((path) => !path.startsWith("page/src/"))
+) {
+  throw new Error("open.js must hold only our own code");
+}
+// Whole files: nothing may be left for the page to fetch from elsewhere.
 const outside = Object.values(result.metafile.outputs).flatMap(
   (o) => o.imports,
 );

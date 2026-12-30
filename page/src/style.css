@@ -577,3 +577,69 @@ diffs-container {
 #keys-help dd {
   margin: 0;
 }
+
+/* The server's own pages: the entrance and the list. They scroll as a whole. */
+html:has(> body.plain),
+body.plain {
+  height: auto;
+  overflow: auto;
+}
+
+body.plain {
+  display: block;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.plain h1 {
+  font-size: 1.4rem;
+  margin: 0 0 0.5rem;
+  max-width: none;
+  white-space: normal;
+}
+
+.folders {
+  list-style: none;
+  padding: 0;
+}
+
+.folders li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+
+.folders a {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+  text-decoration: none;
+}
+
+.folder-name {
+  color: var(--accent);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.folders a:hover .folder-name {
+  text-decoration: underline;
+}
+
+.folder-path {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.folder-clicked {
+  flex: none;
+  border: 1px solid var(--accent);
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+  font-size: 0.85rem;
+}

@@ -1,7 +1,7 @@
 //! End-to-end tests of the program: the command, the server it starts and the
 //! pages it serves. Each test has its own `HOME` and state folder, so none can
 //! reach the user's server, and stops whatever it started. Names such as E1, S1
-//! and R1 are the scenarios of the plan.
+//! and R1 are the scenarios of the plan. The E tests print how long each took.
 
 #![cfg(unix)]
 
@@ -112,6 +112,15 @@ impl Sandbox {
 
     fn entrance(&self) -> Address {
         Address::parse(&self.run(&["url"]).success())
+    }
+
+    /// What the entrance's script asks; only these requests are tabs to it.
+    fn enter(&self) -> Address {
+        let entrance = self.entrance();
+        Address {
+            path: format!("{}/enter", entrance.path.strip_suffix("/open").unwrap()),
+            ..entrance
+        }
     }
 
     /// A copy with another modification time: another build. Copied by other
@@ -375,14 +384,20 @@ impl Reply {
             .expect("a location")
     }
 
-    /// The list of folders, with those marked as just clicked.
+    /// The folders of the entrance's list that are marked as just clicked.
     fn listed(&self) -> Vec<&str> {
         assert_eq!(self.status, 200, "{}", self.head);
-        assert!(self.body.contains("Open folders"), "{}", self.body);
+        assert!(self.body.starts_with("{\"list\":["), "{}", self.body);
         self.body
-            .lines()
-            .filter(|line| line.ends_with("(just clicked)</li>"))
+            .split("},{")
+            .filter(|entry| entry.contains("\"clicked\":true"))
             .collect()
+    }
+
+    /// The number to listen from, after a list.
+    fn since(&self) -> u64 {
+        let (_, since) = self.body.rsplit_once("\"since\":").expect("a mark");
+        since.trim_end_matches('}').parse().unwrap()
     }
 }
 
@@ -443,7 +458,29 @@ fn get(port: u16, path: &str) -> Reply {
 
 fn went_to(stream: &TcpStream, folder: &Address) {
     let reply = receive(stream).expect("a response");
-    assert_eq!(reply.location(), folder.path);
+    went(&reply, folder);
+}
+
+fn went(reply: &Reply, folder: &Address) {
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    assert_eq!(reply.body, format!("{{\"go\":\"{}\"}}", folder.path));
+}
+
+/// Listens from the mark of a list: a tab that shows it.
+fn listen(enter: &Address, list: &Reply) -> TcpStream {
+    tab(&Address {
+        port: enter.port,
+        path: enter
+            .path
+            .replace("/enter", &format!("/listen/{}", list.since())),
+    })
+}
+
+/// Prints how long something took, for `--nocapture`.
+fn took(what: &str, start: Instant) -> Duration {
+    let taken = start.elapsed();
+    println!("{what}: {} ms", taken.as_millis());
+    taken
 }
 
 #[test]
@@ -771,13 +808,30 @@ fn a_link_into_the_entrance_from_elsewhere_is_followed() {
     let sandbox = Sandbox::new();
     let folder = sandbox.click(&sandbox.folder("linked"));
     let entrance = sandbox.entrance();
-    let request = format!(
-        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\n\
-         Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n",
-        entrance.path, entrance.port
-    );
-    let reply = send(entrance.port, request.as_bytes()).expect("a response");
-    assert_eq!(reply.location(), folder.path);
+    let visit = |path: &str| {
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\n\
+             Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n",
+            entrance.port
+        );
+        send(entrance.port, request.as_bytes()).expect("a response")
+    };
+    let page = visit(&entrance.path);
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("Opening\u{2026}"), "{}", page.body);
+    assert!(page.body.contains("src=\"/open.js\""), "{}", page.body);
+    assert!(page.body.contains("href=\"/style.css\""), "{}", page.body);
+    assert!(!page.body.contains(entrance.key()), "{}", page.body);
+    let script = get(entrance.port, "/open.js");
+    assert_eq!(script.status, 200);
+    assert!(script.head.contains("text/javascript"), "{}", script.head);
+
+    // What the script asks is for our own page only.
+    let enter = sandbox.enter();
+    for path in [&enter.path, &enter.path.replace("/enter", "/listen/0")] {
+        assert_eq!(visit(path).status, 403, "{path}");
+    }
+    went(&enter.get(), &folder);
 }
 
 #[test]
@@ -915,171 +969,220 @@ fn a_linked_worktree_is_named_after_its_repository() {
     assert!(facts.contains(&expected), "{facts}");
     let entrance = sandbox.entrance();
     let list = get(entrance.port, &format!("/{}/", address.key())).body;
-    assert!(list.contains("part-1a2b</a> — sample · topic"), "{list}");
+    let entry = format!(
+        "<span class=\"folder-name\">sample · topic</span><span class=\"folder-path\">{}</span>",
+        linked.display()
+    );
+    assert!(list.contains(&entry), "{list}");
 }
+
+/// The timing of a real server: settle 1 s, lookback 10 s, wait 2 s.
+fn real_timing() -> Sandbox {
+    Sandbox::with_timing(1000, 2000)
+}
+
+/// Well within the settle time: the answer did not sit it out.
+const AT_ONCE: Duration = Duration::from_millis(600);
 
 #[test]
 fn e1_a_waiting_tab_goes_at_once_on_the_click() {
-    let sandbox = Sandbox::with_timing(6000, 12000);
+    let sandbox = real_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let waiting = tab(&sandbox.entrance());
+    let waiting = tab(&sandbox.enter());
     sandbox.wait_for_waiting(1);
 
     let start = Instant::now();
     let x = sandbox.click(&folder);
     went_to(&waiting, &x);
-    // Well before the settle time, which only a late click has to sit out.
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(took("page first, from the click command", start) < AT_ONCE);
 }
 
 #[test]
-fn e2_a_tab_after_the_click_goes_once_things_are_quiet() {
-    let sandbox = Sandbox::with_timing(500, 8000);
-    let folder = sandbox.folder("x");
-    let x = sandbox.click(&folder);
-    let entrance = sandbox.entrance();
+fn e2_a_tab_after_the_click_goes_at_once() {
+    let sandbox = real_timing();
+    let x = sandbox.click(&sandbox.folder("x"));
+    let enter = sandbox.enter();
 
     let start = Instant::now();
-    went_to(&tab(&entrance), &x);
-    let taken = start.elapsed();
-    assert!(taken >= Duration::from_millis(500), "{taken:?}");
-    assert!(taken < Duration::from_secs(6), "{taken:?}");
+    went_to(&tab(&enter), &x);
+    assert!(took("click first", start) < AT_ONCE);
 }
 
 #[test]
-fn e3_without_a_click_the_tab_gets_the_list() {
-    let sandbox = Sandbox::with_timing(100, 600);
+fn e3_without_a_click_the_tab_gets_the_list_and_hears_a_late_one() {
+    let sandbox = real_timing();
     let folder = sandbox.folder("listed");
     let address = sandbox.open(&folder);
-    let entrance = sandbox.entrance();
+    let enter = sandbox.enter();
 
     let start = Instant::now();
-    let reply = entrance.get();
-    assert!(start.elapsed() >= Duration::from_millis(600));
+    let reply = enter.get();
+    let taken = took("no click, to the list", start);
+    assert!(taken >= Duration::from_millis(2000), "{taken:?}");
+    assert!(taken < Duration::from_millis(2800), "{taken:?}");
     assert!(reply.listed().is_empty());
     assert!(reply.body.contains(&address.path));
     assert!(reply.body.contains(folder.to_str().unwrap()));
+
+    let listener = listen(&enter, &reply);
+    sandbox.wait_for_waiting(1);
+    let start = Instant::now();
+    let x = sandbox.click(&folder);
+    went_to(&listener, &x);
+    assert!(took("late click, to the listener", start) < AT_ONCE);
 }
 
 #[test]
-fn e4_a_new_tab_never_gets_an_earlier_tabs_folder() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e4_a_new_tab_follows_no_click_but_a_newer_one() {
+    let sandbox = real_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
     let x = sandbox.click(&first);
-    let entrance = sandbox.entrance();
-    went_to(&tab(&entrance), &x);
+    let enter = sandbox.enter();
+    went_to(&tab(&enter), &x);
 
-    let waiting = tab(&entrance);
+    let waiting = tab(&enter);
     sandbox.wait_for_waiting(1);
     let y = sandbox.click(&second);
     went_to(&waiting, &y);
 }
 
-/// Both tabs get the list, with exactly these folders on top.
-fn both_listed(tabs: [TcpStream; 2], clicked: &[&Address]) {
-    for stream in tabs {
-        let reply = receive(&stream).expect("a response");
-        let top = reply.listed();
-        assert_eq!(top.len(), clicked.len(), "{}", reply.body);
-        for address in clicked {
-            assert!(top.iter().any(|line| line.contains(&address.path)));
-        }
-    }
-}
-
 #[test]
-fn e5_two_close_clicks_for_two_folders_list_both() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e5_two_folders_in_quick_succession() {
+    let sandbox = real_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
 
-    // Both clicks, then both tabs.
+    // Both clicks, then tabs: the list, with both on top, also for a later tab.
     let x = sandbox.click(&first);
     let y = sandbox.click(&second);
-    let entrance = sandbox.entrance();
-    both_listed([tab(&entrance), tab(&entrance)], &[&x, &y]);
+    let enter = sandbox.enter();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let reply = enter.get();
+        assert!(took("click X, click Y, page", start) < AT_ONCE);
+        let top = reply.listed();
+        assert_eq!(top.len(), 2, "{}", reply.body);
+        assert!(top[0].contains(&y.path) && top[1].contains(&x.path));
+    }
 
-    // Both tabs, then both clicks: neither is taken while tabs outnumber them.
-    // Those above are still unclaimed, so this needs another server.
+    // A tab between them: each goes to its own, at once.
     sandbox.run(&["stop"]).success();
     sandbox.open(&first);
-    let entrance = sandbox.entrance();
-    let tabs = [tab(&entrance), tab(&entrance)];
-    sandbox.wait_for_waiting(2);
+    let enter = sandbox.enter();
+    let start = Instant::now();
+    let tab_x = tab(&enter);
     let x = sandbox.click(&first);
+    went_to(&tab_x, &x);
+    let tab_y = tab(&enter);
     let y = sandbox.click(&second);
-    both_listed(tabs, &[&x, &y]);
+    went_to(&tab_y, &y);
+    assert!(took("page X page Y, both", start) < AT_ONCE);
 }
 
 #[test]
-fn e6_two_tabs_for_one_click_both_list() {
-    let sandbox = Sandbox::with_timing(300, 3000);
+fn e6_two_tabs_for_one_click_both_go_there() {
+    let sandbox = real_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let tabs = [tab(&entrance), tab(&entrance)];
+    let enter = sandbox.enter();
+    let tabs = [tab(&enter), tab(&enter)];
     sandbox.wait_for_waiting(2);
+
+    let start = Instant::now();
     let x = sandbox.click(&folder);
-    both_listed(tabs, &[&x]);
+    went_to(&tabs[0], &x);
+    assert!(took("two tabs one click, first", start) < AT_ONCE);
+    went_to(&tabs[1], &x);
+    let taken = took("two tabs one click, second", start);
+    assert!(taken >= Duration::from_millis(1000), "{taken:?}");
+    assert!(taken < Duration::from_millis(1800), "{taken:?}");
 }
 
 #[test]
-fn e7_a_closed_tab_is_dropped() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e7_abandoned_and_closed_connections_never_bring_the_list() {
+    let sandbox = real_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let closed = tab(&entrance);
-    sandbox.wait_for_waiting(1);
-    let live = tab(&entrance);
-    sandbox.wait_for_waiting(2);
-    closed.shutdown(Shutdown::Both).unwrap();
-    drop(closed);
-    sandbox.wait_for_waiting(1);
+    let enter = sandbox.enter();
 
+    // A bare page whose script never ran counts for nothing.
+    let bare = tab(&sandbox.entrance());
+    let _hung = tab(&enter);
+    sandbox.wait_for_waiting(1);
+    let live = tab(&enter);
+    sandbox.wait_for_waiting(2);
+    let start = Instant::now();
     let x = sandbox.click(&folder);
     went_to(&live, &x);
+    let taken = took("abandoned /enter, then the real tab", start);
+    assert!(taken < Duration::from_millis(1800), "{taken:?}");
+    assert!(receive(&bare).is_some_and(|reply| reply.body.contains("/open.js")));
+
+    // A closed one takes no click from the next.
+    sandbox.run(&["stop"]).success();
+    sandbox.open(&folder);
+    let enter = sandbox.enter();
+    let closed = tab(&enter);
+    sandbox.wait_for_waiting(1);
+    drop(closed);
+    sandbox.wait_for_waiting(0);
+    let x = sandbox.click(&folder);
+    let start = Instant::now();
+    went_to(&tab(&enter), &x);
+    assert!(took("after a closed tab", start) < AT_ONCE);
+
+    // Nor does a bare page that was never read.
+    let _bare = tab(&sandbox.entrance());
+    let y = sandbox.click(&sandbox.folder("y"));
+    let start = Instant::now();
+    went_to(&tab(&enter), &y);
+    assert!(took("abandoned bare /open, then a tab", start) < AT_ONCE);
 }
 
 #[test]
-fn e8_many_waiting_tabs_leave_other_pages_answering() {
-    let sandbox = Sandbox::with_timing(300, 15000);
+fn e8_many_tabs_leave_room_and_other_pages_answering() {
+    let sandbox = Sandbox::with_timing(1000, 8000);
     let folder = sandbox.folder("x");
     let address = sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let waiting: Vec<TcpStream> = (0..8).map(|_| tab(&entrance)).collect();
+    let enter = sandbox.enter();
+    let waiting: Vec<TcpStream> = (0..8).map(|_| tab(&enter)).collect();
     sandbox.wait_for_waiting(8);
-
-    // Far sooner than the eight, which wait the whole time.
     let start = Instant::now();
-    for _ in 0..30 {
-        assert!(entrance.get().listed().is_empty());
-    }
-    assert_eq!(address.facts(), facts_of(&folder));
     assert_eq!(address.get().status, 200);
-    sandbox.open(&sandbox.folder("y"));
-    assert!(start.elapsed() < Duration::from_secs(12));
-    sandbox.wait_for_waiting(8);
-    drop(waiting);
-    sandbox.wait_for_waiting(0);
+    assert!(start.elapsed() < Duration::from_secs(3));
+
+    // A ninth pushes out the oldest, which is answered.
+    let ninth = tab(&enter);
+    assert!(
+        receive(&waiting[0])
+            .expect("a response")
+            .listed()
+            .is_empty()
+    );
+    let x = sandbox.click(&folder);
+    went_to(&ninth, &x);
+    for stream in &waiting[1..] {
+        went_to(stream, &x);
+    }
 }
 
 #[test]
-fn e9_two_quick_buttons_give_the_first_tab_the_second_folder() {
-    let sandbox = Sandbox::with_timing(500, 8000);
-    let (first, second) = (sandbox.folder("a"), sandbox.folder("b"));
-    sandbox.open(&first);
-    let entrance = sandbox.entrance();
-    let tab_a = tab(&entrance);
-    sandbox.wait_for_waiting(1);
-
-    // The known limit: B's command beats A's and B's tab.
-    let b = sandbox.click(&second);
-    went_to(&tab_a, &b);
-    // The page says which folder it shows.
-    assert_eq!(b.facts(), facts_of(&second));
-    let a = sandbox.click(&first);
-    went_to(&tab(&entrance), &a);
+fn e9_nine_listeners_drop_the_oldest() {
+    let sandbox = Sandbox::with_timing(100, 100);
+    let folder = sandbox.folder("x");
+    sandbox.open(&folder);
+    let enter = sandbox.enter();
+    let list = enter.get();
+    let listeners: Vec<TcpStream> = (0..8).map(|_| listen(&enter, &list)).collect();
+    sandbox.wait_for_waiting(8);
+    let ninth = listen(&enter, &list);
+    let dropped = receive(&listeners[0]).expect("a response");
+    assert_eq!(dropped.body, "{\"wait\":false}");
+    let x = sandbox.click(&folder);
+    went_to(&ninth, &x);
+    for stream in &listeners[1..] {
+        went_to(stream, &x);
+    }
 }
 
 #[test]

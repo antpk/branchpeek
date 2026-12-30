@@ -25,13 +25,13 @@ branchpeek serve             # run in the foreground, for a service manager
 branchpeek licenses          # print the licence notices of what it is made of
 ```
 
-The first command starts a small server in the background, on `127.0.0.1:7420` (`--port` or `BRANCHPEEK_PORT` to change it). `--click` with no folder takes `T3CODE_WORKTREE_PATH`, else `T3CODE_PROJECT_ROOT`, else the current folder. Each folder has its own address. The entrance address is one fixed address for a button: it moves a new tab to the folder of the press that opened it, and lists the open folders when it cannot be sure.
+The first command starts a small server in the background, on `127.0.0.1:7420` (`--port` or `BRANCHPEEK_PORT` to change it). `--click` with no folder takes `T3CODE_WORKTREE_PATH`, else `T3CODE_PROJECT_ROOT`, else the current folder. Each folder has its own address. The entrance address is one fixed address for a button: it moves a new tab to the folder of the press that opened it, and lists the open folders when it cannot be sure. The list marks the folders just pressed, and follows a press that arrives in the next minute.
 
 **Every address it prints is private.** The entrance address and each folder's address hold the same secret key, which lets whoever has it list and read every open folder. Do not commit it or put it in a file that is committed. To renew it, delete the `key` file in the state folder (`$BRANCHPEEK_STATE_DIR`, else `$XDG_STATE_HOME/branchpeek`, else `~/.local/state/branchpeek`), then run `branchpeek stop`.
 
 What the key does not protect against: root and programs running as you, another user of the machine who takes the port first and imitates the page, and another user tying up connections.
 
-Two limits of the entrance, because a browser tab carries nothing that ties it to a command. Two buttons pressed within a fraction of a second can send the first tab to the second folder. A press whose tab never loaded can, within 10 seconds, be taken by another tab whose own command is slow. The page always names the folder it shows. After a doubt, further presses within about 10 seconds may show the list too.
+Limits of the entrance, because a browser tab carries nothing that ties it to a command. A tab goes to a press it can see at once, so two presses in quick succession can send a tab to the other button's folder. For 10 seconds after a press, a new tab whose own press has not arrived goes to the earlier one: at once if no tab took it, else after a second without a newer one. The page always names the folder it shows.
 
 ## Working on it
 
