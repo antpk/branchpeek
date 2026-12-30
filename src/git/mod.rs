@@ -3,6 +3,7 @@
 mod list;
 mod moves;
 mod path;
+mod read;
 mod run;
 
 use std::ffi::{OsStr, OsString};
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub use list::{Entry, Kind, State};
 pub use path::RepoPath;
+pub use read::{Version, Versions};
 use run::{Git, Output};
 
 /// The largest version of a file whose content is read.
@@ -30,6 +32,8 @@ pub enum Error {
     NoCommits,
     UnrelatedHistories,
     BadPath,
+    /// Neither the base nor the working folder has such a file.
+    NotFound,
     /// Git failed; the text is its own message.
     Git(String),
     Io(io::Error),
@@ -48,6 +52,7 @@ impl fmt::Display for Error {
             Error::NoCommits => f.write_str("there are no commits yet"),
             Error::UnrelatedHistories => f.write_str("the target shares no history with HEAD"),
             Error::BadPath => f.write_str("not a path inside the repository"),
+            Error::NotFound => f.write_str("no such file in the comparison"),
             Error::Git(message) => write!(f, "git failed: {message}"),
             Error::Io(error) => write!(f, "could not run git: {error}"),
         }

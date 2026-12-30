@@ -3,26 +3,21 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::fs;
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::list::{Paths, SYMLINK, Sources, hash_files};
+use super::read::read_limited;
 use super::run::Git;
 use super::{Entry, Error, Kind, MAX_FILE_BYTES, RepoPath, Repository, State, path_from};
 
 /// Limits of the comparison by similarity, for each side.
 const MAX_FILES: usize = 1000;
 const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
-
-/// Opening a pipe with this does not wait for a writer.
-#[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0o4000;
-#[cfg(not(target_os = "linux"))]
-const O_NONBLOCK: i32 = 0x4;
 
 /// Positions of a deleted entry and of the new one it moved to.
 type Pair = (usize, usize);
@@ -276,28 +271,11 @@ impl Repository {
     /// The content of a regular file of at most [`MAX_FILE_BYTES`], reached
     /// through real folders only.
     fn small_file(&self, path: &RepoPath, sources: &Sources) -> Option<Vec<u8>> {
-        let full = self.root.join(path.as_path());
-        // Looked at afresh each time, before and after opening.
-        let check = || {
-            let mode = self.working_mode(path, sources, &mut HashMap::new())?;
-            let metadata = fs::symlink_metadata(&full).ok()?;
-            (mode != SYMLINK && metadata.is_file() && metadata.len() <= MAX_FILE_BYTES)
-                .then_some((metadata.dev(), metadata.ino()))
-        };
-        let before = check()?;
-        let file = File::options()
-            .read(true)
-            .custom_flags(O_NONBLOCK)
-            .open(&full)
-            .ok()?;
-        let opened = file.metadata().ok()?;
-        if !opened.is_file() || (opened.dev(), opened.ino()) != before || check()? != before {
+        let (file, size) = self.open_regular(path, sources).ok()??;
+        if size > MAX_FILE_BYTES {
             return None;
         }
-        let mut content = Vec::new();
-        file.take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut content)
-            .ok()?;
+        let content = read_limited(file).ok()?;
         (content.len() as u64 <= MAX_FILE_BYTES).then_some(content)
     }
 }

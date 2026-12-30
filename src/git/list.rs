@@ -12,7 +12,7 @@ use super::{Base, Error, RepoPath, Repository, text};
 const PLAIN: u32 = 0o100644;
 const EXECUTABLE: u32 = 0o100755;
 pub(super) const SYMLINK: u32 = 0o120000;
-const SUBMODULE: u32 = 0o160000;
+pub(super) const SUBMODULE: u32 = 0o160000;
 
 /// Bytes of paths given to one git call; the system limits an argument list.
 const BATCH: usize = 100_000;
@@ -57,7 +57,7 @@ fn kind_of(mode: u32) -> Kind {
 
 /// A mode and object id that git recorded.
 pub(super) struct Object {
-    mode: u32,
+    pub(super) mode: u32,
     pub(super) id: String,
 }
 
@@ -65,8 +65,8 @@ pub(super) struct Object {
 pub(super) struct Sources {
     pub(super) base: Option<Object>,
     /// The index entry; of a conflicted path, our side if there is one.
-    index: Option<Object>,
-    skip_worktree: bool,
+    pub(super) index: Option<Object>,
+    pub(super) skip_worktree: bool,
     assume_unchanged: bool,
     conflicted: bool,
     /// An untracked repository inside this one.
@@ -98,10 +98,10 @@ impl Repository {
         let git = self.working_git()?;
         let mut paths = Paths::new();
         if let Some(commit) = base.commit() {
-            read_tree(&git, commit, &mut paths)?;
+            read_tree(&git, commit, None, &mut paths)?;
         }
-        read_index(&git, &mut paths)?;
-        read_untracked(&git, &mut paths)?;
+        read_index(&git, None, &mut paths)?;
+        read_untracked(&git, None, &mut paths)?;
         if let Some(commit) = base.commit() {
             read_changes(&git, commit, &mut paths)?;
         }
@@ -244,7 +244,7 @@ impl Repository {
     }
 
     /// The commit checked out in a submodule's folder.
-    fn submodule_commit(
+    pub(super) fn submodule_commit(
         &self,
         git: &Git,
         path: &RepoPath,
@@ -312,9 +312,23 @@ fn object(mode: &str, id: &str) -> Option<Object> {
     })
 }
 
-fn read_tree(git: &Git, commit: &str, paths: &mut Paths) -> Result<(), Error> {
-    let output = git.run(&["ls-tree", "-r", "-z", "--full-tree", commit])?;
-    for record in records(&output.stdout) {
+/// Runs a listing, limited to `only` and, if that is a folder, what is in it.
+fn list(git: &Git, args: &[&str], only: Option<&RepoPath>) -> Result<Vec<u8>, Error> {
+    let mut args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    if let Some(path) = only {
+        args.extend([OsStr::new("--"), path.as_path().as_os_str()]);
+    }
+    Ok(git.run(&args)?.stdout)
+}
+
+pub(super) fn read_tree(
+    git: &Git,
+    commit: &str,
+    only: Option<&RepoPath>,
+    paths: &mut Paths,
+) -> Result<(), Error> {
+    let output = list(git, &["ls-tree", "-r", "-z", "--full-tree", commit], only)?;
+    for record in records(&output) {
         let Some((details, path)) = split_tab(record) else {
             continue;
         };
@@ -329,9 +343,13 @@ fn read_tree(git: &Git, commit: &str, paths: &mut Paths) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_index(git: &Git, paths: &mut Paths) -> Result<(), Error> {
-    let output = git.run(&["ls-files", "-s", "-v", "-z"])?;
-    for record in records(&output.stdout) {
+pub(super) fn read_index(
+    git: &Git,
+    only: Option<&RepoPath>,
+    paths: &mut Paths,
+) -> Result<(), Error> {
+    let output = list(git, &["ls-files", "-s", "-v", "-z"], only)?;
+    for record in records(&output) {
         let Some((details, path)) = split_tab(record) else {
             continue;
         };
@@ -355,9 +373,14 @@ fn read_index(git: &Git, paths: &mut Paths) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_untracked(git: &Git, paths: &mut Paths) -> Result<(), Error> {
-    let output = git.run(&["ls-files", "-o", "--exclude-standard", "-z"])?;
-    for record in records(&output.stdout) {
+pub(super) fn read_untracked(
+    git: &Git,
+    only: Option<&RepoPath>,
+    paths: &mut Paths,
+) -> Result<(), Error> {
+    let args = ["ls-files", "-o", "--exclude-standard", "-z"];
+    let output = list(git, &args, only)?;
+    for record in records(&output) {
         // A repository inside this one is listed as `folder/`.
         let folder = record.strip_suffix(b"/");
         if let Ok(path) = RepoPath::new(folder.unwrap_or(record)) {
