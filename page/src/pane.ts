@@ -193,12 +193,11 @@ export function setUpPane(
         ? "untracked"
         : entry.state;
     setText(from, entry.oldPath === null ? "" : `moved from ${entry.oldPath}`);
-    setText(
-      position,
-      chosen.at < 0
-        ? `${chosen.changed} changed`
-        : `${chosen.at + 1} of ${chosen.changed} changed`,
-    );
+    const count = `${chosen.changed} changed`;
+    const place = chosen.at < 0 ? count : `${chosen.at + 1}/${chosen.changed}`;
+    setText(position, place);
+    position.title =
+      chosen.at < 0 ? count : `${chosen.at + 1} of ${count} files`;
     // Not `disabled`: a button that has the focus would lose it.
     buttons.previousFile.setAttribute(
       "aria-disabled",

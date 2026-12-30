@@ -10,20 +10,21 @@
   <body>
     <header>
       <div class="where">
-        <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="true" title="Show or hide the file panel (b)">Files</button>
-        <h1 id="repository">Branchpeek</h1>
+        <button id="panel-toggle" class="icon" type="button" aria-controls="panel" aria-expanded="true" aria-label="Files" title="Show or hide the file panel (b)">☰</button>
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: focus shows the folder in a narrow window -->
+        <h1 id="repository" tabindex="0" aria-describedby="folder">Branchpeek</h1>
         <span id="branch"></span>
         <span id="folder" class="path"></span>
         <span id="loading" role="status"></span>
-        <button id="reload" type="button" title="Read the repository again (r)">Reload</button>
-        <button type="button" popovertarget="keys-help" title="List of keys (?)">Keys</button>
+        <button id="reload" class="icon" type="button" aria-label="Reload" title="Read the repository again (r)">↻</button>
+        <button class="icon" type="button" popovertarget="keys-help" aria-label="Keys" title="List of keys (?)">?</button>
       </div>
       <div class="compare">
         <fieldset aria-label="What to compare">
-          <button id="mode-uncommitted" type="button" aria-pressed="false" disabled>Uncommitted</button>
-          <button id="mode-branch" type="button" aria-pressed="false" disabled>Branch → target</button>
+          <button id="mode-uncommitted" type="button" aria-pressed="false" title="Only what is not committed yet" disabled>Uncommitted</button>
+          <button id="mode-branch" type="button" aria-pressed="false" disabled>Branch →</button>
+          <select id="target" aria-label="Branch to compare with" disabled></select>
         </fieldset>
-        <label class="target">Target <select id="target" disabled></select></label>
         <p id="sentence"></p>
         <p id="branch-reason" role="status" hidden></p>
       </div>
@@ -44,26 +45,32 @@
       <section id="pane" aria-label="Chosen file">
         <div id="file-head" hidden>
           <div class="file-title">
-            <h2 id="file-path">File</h2>
+            <div class="file-names">
+              <h2 id="file-path">File</h2>
+              <span id="file-from"></span>
+            </div>
             <span id="file-state"></span>
-            <span id="file-from"></span>
           </div>
           <div class="file-tools">
-            <span id="file-position" role="status"></span>
+            <span class="position"><span id="file-position" role="status"></span></span>
             <span class="group">
-              <button id="previous-file" type="button" title="Previous changed file (k)">← File</button>
-              <button id="next-file" type="button" title="Next changed file (j)">File →</button>
+              <span aria-hidden="true">File</span>
+              <button id="previous-file" class="icon" type="button" aria-label="Previous changed file" title="Previous changed file (k)">←</button>
+              <button id="next-file" class="icon" type="button" aria-label="Next changed file" title="Next changed file (j)">→</button>
             </span>
             <span class="group">
-              <button id="previous-change" type="button" title="Previous change (p)">↑ Change</button>
-              <button id="next-change" type="button" title="Next change (n)">↓ Change</button>
+              <span aria-hidden="true">Change</span>
+              <button id="previous-change" class="icon" type="button" aria-label="Previous change" title="Previous change (p)">↑</button>
+              <button id="next-change" class="icon" type="button" aria-label="Next change" title="Next change (n)">↓</button>
             </span>
-            <label>View <select id="view" title="Side by side or one column (u)">
-              <option value="auto">Auto</option>
-              <option value="split">Side by side</option>
-              <option value="unified">One column</option>
-            </select></label>
-            <button id="whole" type="button" aria-pressed="false" title="Show unchanged lines too (e)" hidden>Whole file</button>
+            <span class="group shown">
+              <select id="view" aria-label="View" title="View: auto, side by side or one column (u)">
+                <option value="auto">Auto</option>
+                <option value="split">2 columns</option>
+                <option value="unified">1 column</option>
+              </select>
+              <button id="whole" type="button" aria-pressed="false" aria-label="Whole file" title="Whole file: show unchanged lines too (e)" hidden>Whole</button>
+            </span>
           </div>
         </div>
         <p id="file-note" role="status"></p>

@@ -55,38 +55,57 @@ select:disabled {
 }
 
 header {
+  position: relative;
   flex: none;
   border-bottom: 1px solid var(--line);
   background: var(--soft);
-  padding: 0.5rem 0.75rem;
+  padding: 0.25rem 0.5rem;
   display: grid;
-  gap: 0.4rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
 }
 
 .where,
 .compare {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.5rem;
   min-width: 0;
 }
 
 .compare {
   flex-wrap: wrap;
-  row-gap: 0.3rem;
+  row-gap: 0.25rem;
 }
 
+/* One height for every control keeps both headers low. */
+:is(header, .file-tools) :is(button, select) {
+  box-sizing: border-box;
+  height: 1.75rem;
+  font: inherit;
+  font-size: 0.93rem;
+}
+
+button.icon {
+  flex: none;
+  min-width: 1.75rem;
+  padding: 0 0.3rem;
+}
+
+/* The repository's name keeps its room; a long branch name gives way. */
 h1 {
+  flex: none;
   font-size: 1.05rem;
   margin: 0;
+  max-width: 40%;
 }
 
 h1,
 #branch {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 35%;
 }
 
 #branch {
@@ -122,41 +141,67 @@ h1,
   flex: 0 1 auto;
 }
 
-/* In a narrow window the folder gets a line of its own: it says where you are. */
+#loading {
+  margin-left: auto;
+}
+
+/* In a narrow window the folder is in the repository name's tooltip, and shows
+   under the name when the keyboard is on it. */
 @media (max-width: 800px) {
-  .where {
-    flex-wrap: wrap;
-    row-gap: 0.2rem;
-  }
-
   .where .path {
-    order: 1;
-    flex-basis: 100%;
+    display: none;
   }
 
-  #reload {
-    margin-left: auto;
+  .where h1:focus-visible ~ .path {
+    display: flex;
+    flex-wrap: wrap;
+    position: absolute;
+    z-index: 2;
+    top: 2.1rem;
+    left: 0.5rem;
+    max-width: calc(100% - 1rem);
+    box-sizing: border-box;
+    padding: 0.25rem 0.5rem;
+    background: Canvas;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }
 
 fieldset {
   display: flex;
+  min-width: 0;
   border: 0;
   margin: 0;
   padding: 0;
 }
 
-fieldset button {
+.compare fieldset button {
+  flex: none;
   border-radius: 0;
 }
 
-fieldset button:first-child {
+.compare fieldset button:first-of-type {
   border-radius: 4px 0 0 4px;
 }
 
-fieldset button:last-child {
+/* The target is part of the branch button. */
+#mode-branch {
+  border-left: 0;
+}
+
+#target {
+  min-width: 3rem;
+  max-width: 16rem;
+  text-overflow: ellipsis;
   border-radius: 0 4px 4px 0;
   border-left: 0;
+}
+
+#mode-branch[aria-pressed="true"] + #target {
+  border-color: var(--accent);
 }
 
 button[aria-pressed="true"] {
@@ -165,12 +210,20 @@ button[aria-pressed="true"] {
   color: Canvas;
 }
 
-.target select {
-  max-width: 16rem;
-}
-
 .compare p {
   margin: 0;
+}
+
+#sentence {
+  flex: 1 1 8rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#branch-reason {
+  flex-basis: 100%;
 }
 
 #branch-reason,
@@ -288,18 +341,30 @@ main.panel-hidden {
 #file-head {
   flex: none;
   display: grid;
-  gap: 0.35rem;
-  padding: 0.5rem 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
   border-bottom: 1px solid var(--line);
 }
 
 .file-title,
+.file-names,
 .file-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.75rem;
+  gap: 0.25rem 0.5rem;
   min-width: 0;
+}
+
+.file-title {
+  flex-wrap: nowrap;
+}
+
+.file-names {
+  flex: 1;
+  align-items: baseline;
+  row-gap: 0;
 }
 
 #file-path {
@@ -324,6 +389,8 @@ main.panel-hidden {
 }
 
 #file-state {
+  flex: none;
+  font-size: 0.93rem;
   border: 1px solid currentColor;
   border-radius: 1rem;
   padding: 0 0.6rem;
@@ -354,18 +421,22 @@ main.panel-hidden {
   color: var(--conflict-color);
 }
 
-#file-position {
+.position,
+.group > span {
   color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
 
 .group {
   display: flex;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.15rem;
+  white-space: nowrap;
 }
 
-.group,
-#whole {
-  white-space: nowrap;
+.shown {
+  margin-left: auto;
 }
 
 button[aria-disabled="true"] {

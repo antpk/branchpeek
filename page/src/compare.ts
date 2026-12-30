@@ -39,7 +39,15 @@ export function setUpPicker(
     const branch = comparison.mode === "branch";
     picker.uncommitted.setAttribute("aria-pressed", String(!branch));
     picker.branch.setAttribute("aria-pressed", String(branch));
-    setText(picker.sentence, comparisonSentence(facts, comparison));
+    const sentence = comparisonSentence(facts, comparison);
+    setText(picker.sentence, sentence);
+    // The line is cut off where it does not fit.
+    picker.sentence.title = sentence;
+    const target = picker.target.selectedOptions[0]?.text ?? "";
+    picker.target.title = target;
+    const name = target === "" ? "Branch →" : `Branch → ${target}`;
+    picker.branch.setAttribute("aria-label", name);
+    picker.branch.title = name;
   };
 
   const choose = (next: Comparison) => {
