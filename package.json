@@ -1,0 +1,23 @@
+{
+  "name": "branchpeek",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build:page": "tsc -p page/tsconfig.json && cp page/index.html page/dist/",
+    "types": "tsc -p page/tsconfig.json --noEmit && tsc -p tsconfig.json",
+    "lint": "biome ci",
+    "format": "biome check --write",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "node scripts/scan.ts && npm run build:page && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && npm run types && npm run lint && npm run test && cargo build --release --locked"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,49 @@
+<!-- Verified 2026-12-30 against e8957c4. -->
+
+# Branchpeek
+
+A read-only page that shows what a branch changes. Rust for the git reader, server and `branchpeek` command; TypeScript for the browser page only. Early days: the program only prints its version.
+
+## Rules for every part
+
+- It never changes the repository it shows.
+- It listens on this machine only (127.0.0.1), refuses requests from other sites, and only serves repositories it was asked to open.
+- Public repository: made-up sample code only. No real names of machines, addresses, home folders or private projects in code, tests, screenshots or commit messages.
+- One branch and one PR per part. The owner says yes to every merge.
+
+## Public repository
+
+- Never write real names of machines, addresses, home folders, personal emails or private projects in code, tests, plans, reviews or commit messages.
+- Invent test values and build them from pieces at run time, so the test file passes its own scan (see `test/private-check.test.ts`).
+- Put personal words to be caught in `docs/private/words.txt`, one per line. Git ignores it; never commit it.
+- The scan covers commit messages, authors and history too: deleting a value in a later commit does not clear it.
+
+## Where things are
+
+- What each part does, its branch and when it is done: `docs/plan.md`.
+
+## Running and verifying
+
+Use the versions in `rust-toolchain.toml` and `.node-version`.
+
+```sh
+npm ci --ignore-scripts  # install; keep install scripts off
+npm run check            # everything CI runs; starts with node scripts/scan.ts
+npm run build:page       # build the page; needed before cargo and npm test
+npm test                 # Node tests in test/
+cargo test --locked      # Rust tests in tests/
+npm run types            # TypeScript type check
+npm run lint             # Biome, check only
+npm run format           # Biome, rewrites files
+```
+
+- On a fresh checkout, run `npm run build:page` before any cargo build, clippy or test: `src/lib.rs` embeds `page/dist/` at compile time.
+- Rebuild the page after editing `page/`, or cargo embeds the old one.
+- The first scan downloads gitleaks, so it needs the network.
+
+## Conventions that differ from defaults
+
+- There is no bundler: `tsc` output ships as is. A new page file must be embedded in `src/lib.rs`; a non-TypeScript one must also be copied by `build:page`.
+- Node runs `scripts/` and `test/` TypeScript directly: use erasable syntax only and import with the `.ts` extension.
+- Pin exact dependency versions and commit `package-lock.json` and `Cargo.lock`.
+- In CI, keep `contents: read`, no secrets, and pin actions to full commit SHAs.
