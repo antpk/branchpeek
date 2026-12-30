@@ -126,14 +126,20 @@ export function setUpPane(
     nextChange: byId("next-change"),
   };
 
+  // The view as drawn, which is not the file's own when comparing gave up.
+  let drawnView: FileView | null = null;
   let style = diffStyle(settings.view, pane.clientWidth);
   let expanded = false;
+  /** A new, deleted or emptied file: only one side has lines. */
+  const oneSided = (view: FileView) =>
+    view.kind === "diff" && (view.oldText === "" || view.newText === "");
   // One column means little room: there lines wrap unless told not to.
   const wrapping = () => settings.wrap ?? style === "unified";
   const options = (): CodeViewOptions<undefined, undefined> => ({
     theme: THEMES,
     disableFileHeader: true,
-    diffStyle: style,
+    // With one side only there is one column, not an empty one beside it.
+    diffStyle: drawnView && oneSided(drawnView) ? "unified" : style,
     overflow: wrapping() ? "wrap" : "scroll",
     // Changed lines carry + and -, not only a colour.
     diffIndicators: "classic",
@@ -165,8 +171,6 @@ export function setUpPane(
   // What is compared now, and for the file that is drawn.
   let labels: Labels | null = null;
   let drawnLabels: Labels | null = null;
-  // The view as drawn, which is not the file's own when comparing gave up.
-  let drawnView: FileView | null = null;
 
   /** The headings over the code, and whether Wrap is on. */
   const drawSides = () => {
@@ -327,8 +331,9 @@ export function setUpPane(
       const fileDiff = parseDiffFromFile(
         { name: "old", contents: view.oldText, lang },
         { name: "new", contents: view.newText, lang },
-        // Handed on to the differ, which gives up after this long.
-        { timeout: COMPARE_TIME } as object,
+        // Handed on to the differ, which gives up after this long. With one
+        // side empty there is nothing to search, so it need not.
+        (oneSided(view) ? {} : { timeout: COMPARE_TIME }) as object,
         true,
       );
       changes = changeBlocks(fileDiff.hunks);
@@ -356,7 +361,7 @@ export function setUpPane(
       say(view.message);
       return;
     }
-    if (view.kind !== "diff" && view.message) notes.push(view.message);
+    if (view.kind === "full" && view.message) notes.push(view.message);
     let made: CodeViewItem<undefined>;
     let as: Exclude<FileView, { kind: "message" }> = view;
     try {
@@ -381,7 +386,8 @@ export function setUpPane(
     drawnNote = notes.join(" ");
     note.textContent = drawnNote;
     code.hidden = false;
-    showWholeButton(made.type === "diff");
+    // With one side only, every line is shown already.
+    showWholeButton(as.kind === "diff" && !oneSided(as));
     viewer.setOptions(options());
     viewer.setItems([made]);
     viewer.render(true);

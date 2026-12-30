@@ -230,20 +230,13 @@ export function pageTitle(facts: Facts): string {
 }
 
 export type FileView =
+  /** For a new or deleted file, the side that is not there is "". */
   | {
       kind: "diff";
       oldName: string;
       newName: string;
       oldText: string;
       newText: string;
-    }
-  /** A new or deleted file: one side only. */
-  | {
-      kind: "single";
-      side: "old" | "new";
-      name: string;
-      text: string;
-      message: string;
     }
   /** The file as it is, with no differences to mark. */
   | { kind: "full"; name: string; text: string; message: string | null }
@@ -335,16 +328,15 @@ export function describeFile(entry: Entry, versions: Versions): FileView {
   if (either("not_utf8")) return say("Not UTF-8 text: not shown.");
 
   const name = entry.path;
+  const diff = (oldText: string, newText: string): FileView => ({
+    kind: "diff",
+    oldName: entry.oldPath ?? name,
+    newName: name,
+    oldText,
+    newText,
+  });
   if (before.type === "text" && after.type === "text") {
-    if (before.text !== after.text) {
-      return {
-        kind: "diff",
-        oldName: entry.oldPath ?? name,
-        newName: name,
-        oldText: before.text,
-        newText: after.text,
-      };
-    }
+    if (before.text !== after.text) return diff(before.text, after.text);
     let message: string | null = null;
     if (entry.state === "moved") message = "Moved without edits.";
     else if (isChanged(entry)) {
@@ -353,23 +345,10 @@ export function describeFile(entry: Entry, versions: Versions): FileView {
     }
     return { kind: "full", name, text: after.text, message };
   }
+  // A new or deleted file: every line of it is added or removed.
   if (after.type === "text") {
-    if (after.text === "") return say("New empty file.");
-    return {
-      kind: "single",
-      side: "new",
-      name,
-      text: after.text,
-      message: "New file.",
-    };
+    return after.text === "" ? say("New empty file.") : diff("", after.text);
   }
   const { text } = before as { text: string };
-  if (text === "") return say("Deleted empty file.");
-  return {
-    kind: "single",
-    side: "old",
-    name,
-    text,
-    message: "Deleted file.",
-  };
+  return text === "" ? say("Deleted empty file.") : diff(text, "");
 }

@@ -39,14 +39,7 @@ test("two columns have two headings, one column one line with signs", () => {
   assert.deepEqual(words(line), ["−Last commit", "+Working files"]);
 });
 
-test("a single view names its one side, and a message has no heading", () => {
-  const single = (side: "old" | "new"): FileView => ({
-    kind: "single",
-    side,
-    name: "a",
-    text: "a",
-    message: "",
-  });
+test("a view of one side names it, and a message has no heading", () => {
   const full: FileView = {
     kind: "full",
     name: "a",
@@ -54,13 +47,14 @@ test("a single view names its one side, and a message has no heading", () => {
     message: null,
   };
   for (const [view, side] of [
-    [single("old"), "Last commit"],
-    [single("new"), "Working files"],
     [full, "Working files"],
+    // A new or deleted file, in either layout.
     [diff("", "b"), "Working files"],
     [diff("a", ""), "Last commit"],
   ] as const) {
-    assert.deepEqual(words(headings(uncommitted, view, true)), [side]);
+    for (const split of [true, false]) {
+      assert.deepEqual(words(headings(uncommitted, view, split)), [side]);
+    }
   }
   const message: FileView = { kind: "message", message: "Binary file." };
   assert.deepEqual(headings(uncommitted, message, true).items, []);

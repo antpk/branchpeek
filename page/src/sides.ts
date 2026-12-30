@@ -41,9 +41,8 @@ export function headings(
     items: [{ ...labels[side], sign: "" }],
   });
   if (view.kind === "message") return { columns: false, items: [] };
-  if (view.kind === "single") return one(view.side);
   if (view.kind === "full") return one("new");
-  // The component draws one column when a side has no lines at all.
+  // The pane draws one column when a side has no lines at all.
   if (view.oldText === "") return one("new");
   if (view.newText === "") return one("old");
   return {

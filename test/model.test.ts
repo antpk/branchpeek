@@ -242,8 +242,22 @@ test("what is shown for a file", () => {
   };
 
   assert.equal(view(["a", "M"], text("1"), text("2")).kind, "diff");
-  assert.equal(view(["a", "N"], missing, text("2")).kind, "single");
-  assert.equal(view(["a", "D"], text("1"), missing).kind, "single");
+  // Every line of a new file is added, of a deleted one removed.
+  assert.deepEqual(view(["a", "N"], missing, text("2")), {
+    kind: "diff",
+    oldName: "a",
+    newName: "a",
+    oldText: "",
+    newText: "2",
+  });
+  assert.deepEqual(view(["a", "D"], text("1"), missing), {
+    kind: "diff",
+    oldName: "a",
+    newName: "a",
+    oldText: "1",
+    newText: "",
+  });
+  assert.equal(message(text(""), missing), "Deleted empty file.");
   assert.deepEqual(view("a", text("1"), text("1")), {
     kind: "full",
     name: "a",
