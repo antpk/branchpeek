@@ -5,6 +5,9 @@
 
 #![cfg(unix)]
 
+#[path = "git/fixture.rs"]
+mod fixture;
+
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -61,10 +64,11 @@ impl Sandbox {
         self.root.join("s")
     }
 
-    /// A made-up folder to open.
+    /// A made-up folder to open, holding a new repository.
     fn folder(&self, name: &str) -> PathBuf {
         let path = self.root.join(name);
         fs::create_dir_all(&path).unwrap();
+        fixture::init(&path);
         path
     }
 
@@ -72,6 +76,8 @@ impl Sandbox {
         let mut command = Command::new(program);
         command
             .env_clear()
+            // Where the server finds git.
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.root.join("home"))
             .env("BRANCHPEEK_STATE_DIR", self.state())
             .env("BRANCHPEEK_PORT", "0")
@@ -328,16 +334,30 @@ impl Address {
         get(self.port, &self.path)
     }
 
-    /// The path the folder page shows.
+    /// The start of the facts: the folder they are of.
     fn facts(&self) -> String {
-        let reply = get(self.port, &format!("{}facts", self.path));
-        assert_eq!(reply.status, 200);
-        reply.body
+        let reply = self.data("facts");
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.body.split_once(",\"root\"").unwrap().0.to_owned()
+    }
+
+    /// The folder's data of this name.
+    fn data(&self, name: &str) -> Reply {
+        let reply = get(self.port, &format!("{}{name}", self.path));
+        assert!(
+            reply
+                .head
+                .lines()
+                .any(|line| line == "Content-Type: application/json"),
+            "{}",
+            reply.head
+        );
+        reply
     }
 }
 
 fn facts_of(folder: &Path) -> String {
-    format!("{{\"path\":\"{}\"}}", folder.display())
+    format!("{{\"folder\":\"{}\"", folder.display())
 }
 
 struct Reply {
@@ -488,7 +508,11 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
 
     // Nothing was written into an opened folder.
     for folder in [&first, &second] {
-        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        let names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [".git"]);
     }
 
     sandbox.run(&["stop"]).success();
@@ -709,7 +733,7 @@ fn another_build_reopens_only_the_folders_that_are_still_there() {
     let (kept, gone) = (sandbox.folder("kept"), sandbox.folder("gone"));
     sandbox.open(&kept);
     sandbox.open(&gone);
-    fs::remove_dir(&gone).unwrap();
+    fs::remove_dir_all(&gone).unwrap();
 
     let mut command = sandbox.command_of(&sandbox.other_build());
     command.arg("url");
@@ -1123,7 +1147,12 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
         assert_eq!(reply.status, status, "{shown}");
         assert_eq!(reply.body, "", "{shown}");
     }
-    for rest in ["/", "/facts", ""] {
+    for rest in ["/facts", "/list", "/file/1/0"] {
+        let unknown = get(port, &format!("/{key}/f/{}{rest}", "0".repeat(32)));
+        assert_eq!(unknown.status, 410, "{rest}");
+        assert!(unknown.body.starts_with(r#"{"error":"folder","#));
+    }
+    for rest in ["/", ""] {
         let unknown = get(port, &format!("/{key}/f/{}{rest}", "0".repeat(32)));
         assert_eq!(unknown.status, 404, "{rest}");
         assert!(
@@ -1194,4 +1223,319 @@ fn a_request_that_is_too_slow_is_dropped() {
         let _ = stream.shutdown(Shutdown::Both);
     });
     assert_eq!(address.facts(), facts_of(&folder));
+}
+
+/// The body of a list, apart from its number.
+fn list(address: &Address, name: &str) -> (u64, String) {
+    let reply = address.data(name);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let rest = reply.body.strip_prefix("{\"snapshot\":").expect("a list");
+    let (number, rest) = rest.split_once(',').unwrap();
+    (number.parse().unwrap(), rest.to_owned())
+}
+
+fn file(address: &Address, list: u64, at: usize) -> String {
+    let reply = address.data(&format!("file/{list}/{at}"));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.body
+}
+
+#[track_caller]
+fn refused(address: &Address, name: &str, status: u16, code: &str) {
+    let reply = address.data(name);
+    assert_eq!(reply.status, status, "{name}: {}", reply.body);
+    let start = format!("{{\"error\":\"{code}\",\"message\":\"");
+    assert!(reply.body.starts_with(&start), "{name}: {}", reply.body);
+}
+
+fn hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn text(content: &str) -> String {
+    format!("{{\"type\":\"text\",\"text\":\"{content}\"}}")
+}
+
+fn versions(old: &str, new: &str) -> String {
+    format!("{{\"old\":{old},\"new\":{new}}}")
+}
+
+const MISSING: &str = r#"{"type":"missing"}"#;
+
+/// Git in a made-up repository, which must succeed.
+fn git(folder: &Path, args: &[&str]) -> String {
+    let output = fixture::git_output(folder, args);
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
+}
+
+fn commit_all(folder: &Path) -> String {
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", "change"]);
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn the_data_shows_every_kind_of_file_and_changes_nothing() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("sample");
+    let write = |name: &str, content: &str| fs::write(folder.join(name), content).unwrap();
+    write("<i>\"a\"&.txt", "</script>\n");
+    write("binary", "a\0b");
+    write("both", "one\n");
+    write("gone", "gone\n");
+    write("kept", "kept\n");
+    write("old-name", "moved\n");
+    write("edited", "before\n");
+    std::os::unix::fs::symlink("kept", folder.join("link")).unwrap();
+    commit_all(&folder);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    write("both", "theirs\n");
+    commit_all(&folder);
+    git(&folder, &["checkout", "-q", "main"]);
+    write("both", "ours\n");
+    let head = commit_all(&folder);
+    assert!(
+        !fixture::git_output(&folder, &["merge", "other"])
+            .status
+            .success()
+    );
+    write("both", "mine\n");
+    write("edited", "after\n");
+    write("fresh", "new\n");
+    write("binary", "a\0c");
+    fs::remove_file(folder.join("gone")).unwrap();
+    fs::rename(folder.join("old-name"), folder.join("new-name")).unwrap();
+
+    let index = || {
+        let path = folder.join(".git/index");
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        (fs::read(path).unwrap(), modified)
+    };
+    let before = (index(), git(&folder, &["for-each-ref"]));
+    let address = sandbox.open(&folder);
+
+    let facts = address.data("facts").body;
+    let root = folder.display();
+    let targets = ["main", "other"].map(|name| {
+        format!(
+            "{{\"name\":\"{name}\",\"ref\":\"{}\",\"remote\":false}}",
+            hex(&format!("refs/heads/{name}"))
+        )
+    });
+    assert_eq!(
+        facts,
+        format!(
+            "{{\"folder\":\"{root}\",\"root\":\"{root}\",\"name\":\"sample\",\
+             \"head\":{{\"kind\":\"branch\",\"name\":\"main\"}},\"operation\":\"merge\",\
+             \"defaultTarget\":\"{}\",\"targets\":[{}]}}",
+            hex("refs/heads/main"),
+            targets.join(",")
+        )
+    );
+
+    let (number, files) = list(&address, "list");
+    assert_eq!(
+        files,
+        format!(
+            "\"base\":\"{head}\",\"files\":[\"\\u003ci>\\\"a\\\"&.txt\",[\"binary\",\"M\"],\
+             [\"both\",\"Mc\"],[\"edited\",\"M\"],[\"fresh\",\"Nu\"],[\"gone\",\"D\"],\
+             \"kept\",[\"link\",\".l\"],[\"new-name\",\"Ru\",\"old-name\"]]}}"
+        )
+    );
+    let link = r#"{"type":"symlink","target":"kept"}"#;
+    let binary = r#"{"type":"binary","size":3}"#;
+    let script = text("\\u003c/script>\\u000a");
+    let expected = [
+        versions(&script, &script),
+        versions(binary, binary),
+        versions(&text("ours\\u000a"), &text("mine\\u000a")),
+        versions(&text("before\\u000a"), &text("after\\u000a")),
+        versions(MISSING, &text("new\\u000a")),
+        versions(&text("gone\\u000a"), MISSING),
+        versions(&text("kept\\u000a"), &text("kept\\u000a")),
+        versions(link, link),
+        versions(&text("moved\\u000a"), &text("moved\\u000a")),
+    ];
+    for (at, expected) in expected.iter().enumerate() {
+        assert_eq!(&file(&address, number, at), expected, "{at}");
+    }
+
+    let base = git(&folder, &["merge-base", "HEAD", "other"]);
+    let (branch, files) = list(&address, &format!("list/{}", hex("refs/heads/other")));
+    assert!(
+        files.starts_with(&format!("\"base\":\"{base}\",")),
+        "{files}"
+    );
+    assert_eq!(
+        file(&address, branch, 2),
+        versions(&text("one\\u000a"), &text("mine\\u000a"))
+    );
+    // The earlier list is still there.
+    assert_eq!(file(&address, number, 4), expected[4]);
+
+    for target in [
+        "".to_owned(),
+        "zz".to_owned(),
+        "6".to_owned(),
+        hex("other"),
+        hex("HEAD"),
+        hex("refs/heads/other").to_uppercase(),
+        hex("refs/heads/none"),
+        hex(&head),
+    ] {
+        refused(&address, &format!("list/{target}"), 422, "repository");
+    }
+    for name in [
+        format!("file/{number}/9"),
+        format!("file/{number}/-1"),
+        format!("file/{number}/x"),
+        format!("file/{}/0", branch + 1),
+        "file/x/0".to_owned(),
+        "file/0/0".to_owned(),
+    ] {
+        refused(&address, &name, 409, "stale");
+    }
+    // Another folder cannot read this one's list.
+    let other = sandbox.open(&sandbox.folder("another"));
+    refused(&other, &format!("file/{number}/0"), 409, "stale");
+
+    assert_eq!((index(), git(&folder, &["for-each-ref"])), before);
+}
+
+#[test]
+fn a_list_is_stale_once_a_file_or_the_base_has_moved() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("moving");
+    fs::write(folder.join("a"), "one\n").unwrap();
+    fs::write(folder.join("b"), "two\n").unwrap();
+    commit_all(&folder);
+    let address = sandbox.open(&folder);
+
+    let (number, _) = list(&address, "list");
+    fs::write(folder.join("a"), "six\n").unwrap();
+    refused(&address, &format!("file/{number}/0"), 409, "stale");
+    file(&address, number, 1);
+
+    let (number, _) = list(&address, "list");
+    file(&address, number, 0);
+    commit_all(&folder);
+    refused(&address, &format!("file/{number}/1"), 409, "stale");
+
+    let (number, _) = list(&address, "list");
+    fs::remove_file(folder.join("b")).unwrap();
+    refused(&address, &format!("file/{number}/1"), 409, "stale");
+}
+
+#[test]
+fn a_folder_that_is_not_what_was_opened_is_refused() {
+    let sandbox = Sandbox::new();
+    let outer = sandbox.folder("outer");
+    fs::write(outer.join("secret"), "outside\n").unwrap();
+    commit_all(&outer);
+    let parent = outer.join("parent");
+    let folder = parent.join("inner");
+    fs::create_dir_all(&folder).unwrap();
+    let remake = |folder: &Path| {
+        fs::create_dir_all(folder).unwrap();
+        fixture::init(folder);
+        fs::write(folder.join("a"), "one\n").unwrap();
+        commit_all(folder);
+    };
+    let all_refused = |address: &Address, number: u64| {
+        for name in ["facts", "list", &format!("file/{number}/0")] {
+            refused(address, name, 410, "folder");
+        }
+    };
+    let opened = || {
+        let address = sandbox.open(&folder);
+        let (number, _) = list(&address, "list");
+        file(&address, number, 0);
+        (address, number)
+    };
+
+    // Its own `.git` goes, and the repository further up would answer.
+    remake(&folder);
+    let (address, number) = opened();
+    fs::remove_dir_all(folder.join(".git")).unwrap();
+    all_refused(&address, number);
+
+    // Opened again, it is what it is now: part of the outer repository.
+    let again = sandbox.open(&folder);
+    assert_eq!(again.data("facts").status, 200);
+    refused(&again, &format!("file/{number}/0"), 409, "stale");
+
+    // Removed, then made again.
+    remake(&folder);
+    let (address, number) = opened();
+    fs::remove_dir_all(&folder).unwrap();
+    all_refused(&address, number);
+    remake(&folder);
+    all_refused(&address, number);
+
+    // A link to another repository stands in its place.
+    let (address, number) = opened();
+    fs::rename(&folder, parent.join("kept")).unwrap();
+    std::os::unix::fs::symlink(&outer, &folder).unwrap();
+    all_refused(&address, number);
+
+    // The same folder, reached through a link in place of its parent.
+    fs::remove_file(&folder).unwrap();
+    fs::rename(parent.join("kept"), &folder).unwrap();
+    let (address, number) = opened();
+    let moved = outer.join("moved");
+    fs::rename(&parent, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &parent).unwrap();
+    all_refused(&address, number);
+}
+
+#[test]
+fn a_folder_without_a_repository_or_commits_says_so() {
+    let sandbox = Sandbox::new();
+    let plain = sandbox.root.join("plain");
+    fs::create_dir(&plain).unwrap();
+    let address = sandbox.open(&plain);
+    for name in ["facts", "list", "list/6d"] {
+        refused(&address, name, 422, "repository");
+    }
+
+    let folder = sandbox.folder("unborn");
+    fs::write(folder.join("a"), "one\n").unwrap();
+    let address = sandbox.open(&folder);
+    let facts = address.data("facts").body;
+    assert!(
+        facts.contains(r#""head":{"kind":"unborn","name":"main"}"#),
+        "{facts}"
+    );
+    assert!(
+        facts.ends_with(r#""defaultTarget":null,"targets":[]}"#),
+        "{facts}"
+    );
+    let (number, files) = list(&address, "list");
+    assert_eq!(files, r#""base":null,"files":[["a","Nu"]]}"#);
+    assert_eq!(
+        file(&address, number, 0),
+        versions(MISSING, &text("one\\u000a"))
+    );
+}
+
+/// Only Linux lets a file have such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf8_is_shown_escaped() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("bytes");
+    let name = std::ffi::OsStr::from_bytes(b"a\xffb");
+    fs::write(folder.join(name), b"\xfe\n").unwrap();
+    let address = sandbox.open(&folder);
+    let (number, files) = list(&address, "list");
+    assert_eq!(files, r#""base":null,"files":[["a\\xffb","Nu"]]}"#);
+    assert_eq!(
+        file(&address, number, 0),
+        versions(MISSING, r#"{"type":"not_utf8"}"#)
+    );
 }

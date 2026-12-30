@@ -7,10 +7,10 @@ use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::hint::black_box;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::entrance::FolderId;
 
@@ -296,9 +296,46 @@ pub fn id_hex(id: FolderId) -> String {
     format!("{id:032x}")
 }
 
+/// Which directory a path led to: device, inode and, where the file system
+/// records it, the time it was made, as an inode can be used again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity(u64, u64, Option<SystemTime>);
+
+impl Identity {
+    /// Of a real directory; `None` for a link, anything else or nothing.
+    pub fn of_dir(path: &Path) -> Option<Identity> {
+        let metadata = fs::symlink_metadata(path).ok()?;
+        metadata.is_dir().then(|| Self::of(&metadata))
+    }
+
+    pub fn of(metadata: &fs::Metadata) -> Identity {
+        Identity(metadata.dev(), metadata.ino(), metadata.created().ok())
+    }
+}
+
+/// An open folder, as it was when it was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub path: PathBuf,
+    /// `None` if it was gone again at once; such a folder never matches.
+    pub identity: Option<Identity>,
+    /// The repository's root and its identity, once found.
+    root: Option<(PathBuf, Identity)>,
+}
+
+impl Opened {
+    /// Whether the path still leads to the directory that was opened, through
+    /// no link.
+    pub fn unchanged(&self) -> bool {
+        self.identity.is_some()
+            && Identity::of_dir(&self.path) == self.identity
+            && fs::canonicalize(&self.path).is_ok_and(|path| path == self.path)
+    }
+}
+
 /// The open folders, kept in memory only.
 pub struct Folders {
-    paths: BTreeMap<FolderId, PathBuf>,
+    paths: BTreeMap<FolderId, Opened>,
     id_of: fn(&Path) -> FolderId,
 }
 
@@ -327,25 +364,47 @@ impl Folders {
             return Err(refusal(format!("{} is not a folder", path.display())));
         }
         let id = (self.id_of)(&path);
-        let first = self.paths.entry(id).or_insert_with(|| path.clone());
-        if *first != path {
+        if let Some(first) = self.paths.get(&id).filter(|first| first.path != path) {
             return Err(refusal(format!(
                 "cannot open {}: its address is already taken by {}",
                 path.display(),
-                first.display()
+                first.path.display()
             )));
         }
+        // Opening again starts afresh: the folder is what it is now.
+        let opened = Opened {
+            identity: Identity::of_dir(&path),
+            path,
+            root: None,
+        };
+        self.paths.insert(id, opened);
         Ok(id)
     }
 
     /// The path of an open folder.
     pub fn path(&self, id: FolderId) -> Option<&Path> {
-        self.paths.get(&id).map(PathBuf::as_path)
+        self.paths.get(&id).map(|opened| opened.path.as_path())
+    }
+
+    pub fn opened(&self, id: FolderId) -> Option<Opened> {
+        self.paths.get(&id).cloned()
+    }
+
+    /// Records the repository found for an open folder. `false` if another
+    /// was found for it before, so that the folder never changes to it.
+    pub fn keep_root(&mut self, id: FolderId, root: &Path, identity: Identity) -> bool {
+        let Some(opened) = self.paths.get_mut(&id) else {
+            return false;
+        };
+        let found = (root.to_owned(), identity);
+        *opened.root.get_or_insert_with(|| found.clone()) == found
     }
 
     /// Every open folder, in id order.
     pub fn iter(&self) -> impl Iterator<Item = (FolderId, &Path)> {
-        self.paths.iter().map(|(&id, path)| (id, path.as_path()))
+        self.paths
+            .iter()
+            .map(|(&id, opened)| (id, opened.path.as_path()))
     }
 }
 

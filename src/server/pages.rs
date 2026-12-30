@@ -15,12 +15,22 @@ pub enum Route<'a> {
     Entrance,
     List,
     /// The folder address without its trailing slash, the folder page, and its
-    /// facts. The id is as sent.
+    /// data. The id is as sent.
     Bare(&'a str),
     Page(&'a str),
-    Facts(&'a str),
+    Data(&'a str, Data<'a>),
     /// Nothing, or no right key.
     Missing,
+}
+
+/// What of a folder's data is asked for. All parts are as sent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Data<'a> {
+    Facts,
+    /// The files, compared with `HEAD` or with the branch of this target.
+    List(Option<&'a str>),
+    /// One file of a list: the list's number and the file's position in it.
+    File(&'a str, &'a str),
 }
 
 /// The route of a target, and whether the target holds the right key.
@@ -48,13 +58,27 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         Some("open") => Route::Entrance,
         Some(rest) => match rest.strip_prefix("f/").map(|f| f.split_once('/')) {
             Some(Some((id, ""))) => Route::Page(id),
-            Some(Some((id, "facts"))) => Route::Facts(id),
+            Some(Some((id, data))) => match self::data(data) {
+                Some(data) => Route::Data(id, data),
+                None => Route::Missing,
+            },
             Some(None) => Route::Bare(&rest[2..]),
             _ => Route::Missing,
         },
         None => Route::Missing,
     };
     (route, true)
+}
+
+fn data(rest: &str) -> Option<Data<'_>> {
+    let parts: Vec<&str> = rest.split('/').collect();
+    match parts[..] {
+        ["facts"] => Some(Data::Facts),
+        ["list"] => Some(Data::List(None)),
+        ["list", target] => Some(Data::List(Some(target))),
+        ["file", list, file] => Some(Data::File(list, file)),
+        _ => None,
+    }
 }
 
 /// The id written as [`id_hex`] writes it, and only so.
@@ -102,11 +126,6 @@ pub fn list(key: &Key, folders: &Folders, clicked: &[FolderId]) -> String {
     )
 }
 
-/// The facts of one folder, as JSON.
-pub fn facts(path: &Path) -> String {
-    format!("{{\"path\":{}}}", json_string(&shown(path)))
-}
-
 /// A path as text; bytes that are not UTF-8 are replaced.
 fn shown(path: &Path) -> String {
     String::from_utf8_lossy(path.as_os_str().as_bytes()).into_owned()
@@ -118,19 +137,6 @@ fn escape_html(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
-}
-
-fn json_string(text: &str) -> String {
-    let mut json = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => json.extend(['\\', c]),
-            '\0'..='\x1f' => json += &format!("\\u{:04x}", u32::from(c)),
-            _ => json.push(c),
-        }
-    }
-    json.push('"');
-    json
 }
 
 #[cfg(test)]
@@ -172,7 +178,12 @@ mod tests {
             ("/open?x", Route::Entrance),
             ("/f/ab", Route::Bare("ab")),
             ("/f/ab/", Route::Page("ab")),
-            ("/f/ab/facts?x", Route::Facts("ab")),
+            ("/f/ab/facts?x", Route::Data("ab", Data::Facts)),
+            ("/f/ab/list", Route::Data("ab", Data::List(None))),
+            ("/f/ab/list/6d", Route::Data("ab", Data::List(Some("6d")))),
+            ("/f/ab/file/1/2", Route::Data("ab", Data::File("1", "2"))),
+            ("/f/ab/file/1", Route::Missing),
+            ("/f/ab/list/6d/x", Route::Missing),
             ("", Route::Missing),
             ("/open/", Route::Missing),
             ("/f", Route::Missing),
@@ -193,14 +204,6 @@ mod tests {
         for text in ["ab", "", &id_hex(0xab).to_uppercase(), &"g".repeat(32)] {
             assert_eq!(parse_id(text), None, "{text}");
         }
-    }
-
-    #[test]
-    fn facts_are_escaped_json() {
-        assert_eq!(
-            facts(Path::new("/a \"b\"\\c\n\u{1}é")),
-            r#"{"path":"/a \"b\"\\c\u000a\u0001é"}"#
-        );
     }
 
     #[test]

@@ -26,6 +26,7 @@
 //! `hello`, `list` and `stop` must keep their form across builds, because a
 //! command of another build relies on them to replace this one.
 
+mod api;
 pub mod client;
 pub mod entrance;
 pub mod http;
@@ -77,6 +78,7 @@ struct Shared {
     state: Mutex<State>,
     /// Notified after any change to the entrance.
     changed: Condvar,
+    api: api::Api,
 }
 
 struct State {
@@ -152,6 +154,7 @@ pub unsafe fn serve(port: u16) -> io::Result<Outcome> {
             entrance: Entrance::new(timing),
         }),
         changed: Condvar::new(),
+        api: api::Api::default(),
     });
     let for_web = Arc::clone(&shared);
     thread::Builder::new().spawn(move || {
@@ -261,9 +264,7 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             found(id).map(|(id, _)| Response::redirect(pages::folder_address(&shared.key, id)))
         }
         Route::Page(id) => found(id).map(|_| Response::content(HTML, crate::INDEX_HTML)),
-        Route::Facts(id) => {
-            found(id).map(|(_, path)| Response::content("application/json", pages::facts(&path)))
-        }
+        Route::Data(id, ref data) => return api::respond(shared, pages::parse_id(id), data),
         Route::Entrance | Route::Missing => return Response::empty(Status::NotFound),
     };
     response.unwrap_or_else(|| Response {
