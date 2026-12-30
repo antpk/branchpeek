@@ -181,6 +181,9 @@ impl Repository {
             }
         }
         let blobs = git.output(&["cat-file", "--batch"], Some(wanted.as_bytes()), &[])?;
+        if blobs.code != 0 {
+            return Err(blobs.error());
+        }
         let mut rest = blobs.stdout.as_slice();
         for number in 0..sides[0].len() {
             let content = next_blob(&mut rest).ok_or_else(|| Error::Git("no blob".into()))?;
@@ -188,6 +191,10 @@ impl Repository {
         }
 
         for &at in new.iter().filter(is_file) {
+            // No more is read once nothing more fits.
+            if limits[1].full() {
+                break;
+            }
             let path = &entries[at].path;
             let Some(sources) = paths.get(path) else {
                 continue;
@@ -269,6 +276,9 @@ impl Repository {
 fn blob_sizes(git: &Git, ids: &str) -> Result<Vec<Option<u64>>, Error> {
     let args = ["cat-file", "--batch-check=%(objectsize)"];
     let output = git.output(&args, Some(ids.as_bytes()), &[])?;
+    if output.code != 0 {
+        return Err(output.error());
+    }
     let lines = String::from_utf8_lossy(&output.stdout);
     Ok(lines.lines().map(|line| line.parse().ok()).collect())
 }
@@ -281,6 +291,10 @@ struct Limit {
 }
 
 impl Limit {
+    fn full(&self) -> bool {
+        self.files >= MAX_FILES || self.bytes >= MAX_TOTAL_BYTES
+    }
+
     /// Counts a file of `size` bytes in, if there is room. Empty files are
     /// never paired.
     fn take(&mut self, size: u64) -> bool {

@@ -219,10 +219,16 @@ impl Repository {
         let Some(before) = check() else {
             return Ok(None);
         };
-        let file = File::options()
+        let file = match File::options()
             .read(true)
             .custom_flags(O_NONBLOCK)
-            .open(&full)?;
+            .open(&full)
+        {
+            Ok(file) => file,
+            // Removed since it was looked at.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let opened = file.metadata()?;
         let same =
             opened.is_file() && (opened.dev(), opened.ino()) == before && check() == Some(before);

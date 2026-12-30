@@ -346,6 +346,32 @@ fn files_left_out_or_marked() {
 }
 
 #[test]
+fn files_left_out_that_differ_from_the_base() {
+    let fixture = Fixture::new();
+    fixture.write("in/file", "x\n");
+    fixture.write("out/changed", "x\n");
+    commit_all(&fixture);
+    fixture.git(&["checkout", "-q", "-b", "topic"]);
+    fixture.write("out/changed", "y\n");
+    fixture.write("out/added", "z\n");
+    commit_all(&fixture);
+    fixture.git(&["sparse-checkout", "set", "in"]);
+    assert!(!fixture.path().join("out/added").exists());
+
+    let repository = Repository::open(fixture.path()).unwrap();
+    let target = "main".into();
+    let base = repository.resolve(&Comparison::Branch { target }).unwrap();
+    assert_eq!(
+        states(&repository.files(&base).unwrap()),
+        [
+            ("in/file", Unchanged),
+            ("out/added", New),
+            ("out/changed", Modified)
+        ]
+    );
+}
+
+#[test]
 fn odd_path_bytes() {
     let fixture = Fixture::new();
     let mut names: Vec<&[u8]> = vec![b"-dash", b" a b ", b"new\nline", b"qu\"ote'", b"tab\there"];

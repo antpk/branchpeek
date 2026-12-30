@@ -139,6 +139,15 @@ fn operation_in_progress() {
         fixture.git(&[args[0], "--abort"]);
     }
 
+    // `git am` stops in the folder a rebase uses, and is not one.
+    let patch = fixture.git(&["format-patch", "-1", "--stdout", &topic]);
+    fixture.write(".git/made-up.patch", patch + "\n");
+    let args = ["am", "-3", ".git/made-up.patch"];
+    assert!(!git_output(fixture.path(), &args).status.success());
+    assert!(fixture.path().join(".git/rebase-apply/applying").exists());
+    assert_eq!(repository.facts().unwrap().operation, None);
+    fixture.git(&["am", "--abort"]);
+
     fixture.commit("file", "again\n");
     let args = ["revert", "--no-edit", "HEAD~1"];
     assert!(!git_output(fixture.path(), &args).status.success());

@@ -355,3 +355,27 @@ fn paths_out_of_the_repository_cannot_be_named() {
         assert!(matches!(RepoPath::new(path), Err(Error::BadPath)), "{path}");
     }
 }
+
+#[test]
+fn a_branch_comparison_reads_the_merge_base() {
+    let fixture = Fixture::new();
+    fixture.commit("kept", "base\n");
+    fixture.commit("moved", "moved\n");
+    fixture.git(&["checkout", "-q", "-b", "topic"]);
+    fixture.git(&["mv", "moved", "renamed"]);
+    fixture.commit("kept", "committed on the branch\n");
+    fixture.write("kept", "in the working folder\n");
+
+    let repository = Repository::open(fixture.path()).unwrap();
+    let target = "main".into();
+    let base = repository.resolve(&Comparison::Branch { target }).unwrap();
+    let path = |path: &str| RepoPath::new(path).unwrap();
+    let kept = repository.read(&base, &path("kept"), None).unwrap();
+    assert_eq!(kept.old, text("base\n"));
+    assert_eq!(kept.new, text("in the working folder\n"));
+    let renamed = repository
+        .read(&base, &path("renamed"), Some(&path("moved")))
+        .unwrap();
+    assert_eq!(renamed.old, text("moved\n"));
+    assert_eq!(renamed.new, text("moved\n"));
+}
