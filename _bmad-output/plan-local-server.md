@@ -65,15 +65,15 @@ context: ['AGENTS.md', 'docs/plan.md']
 ## Tasks & Acceptance
 
 **Execution** (one at a time, in order):
-- [ ] `src/server/entrance.rs` -- pure decision over (waiting tabs, clicks, now); unit tests E1–E6 with made-up times
-- [ ] `src/server/http.rs` -- request parsing (GET only, 8 KiB, read timeout), checks R1, fixed security headers; unit tests
-- [ ] `src/server/state.rs` -- private state folder, key, lock, program identity, folder ids
-- [ ] `src/server/mod.rs` -- server: TCP and control socket loops, routes, shared state, E7
-- [ ] `src/server/client.rs` -- connect, start in background (`Cargo.toml`: `libc` for `setsid`), replace another build
-- [ ] `src/main.rs`, `src/lib.rs`, `tests/embedded_page.rs` -- commands
-- [ ] `page/src/main.ts` -- show the folder
-- [ ] `tests/server.rs` -- S1–S4, R1, R2, two folders, E1–E4 end to end; temp state folder, port 0, no process left
-- [ ] `README.md`, `AGENTS.md`, `docs/plan.md` -- only the lines this part makes wrong or proves; the entrance address is private, never committed, renewed by deleting `key` and restarting; the development settings; the notes for parts 4 and 5
+- [x] `src/server/entrance.rs` -- pure decision over (waiting tabs, clicks, now); unit tests E1–E6 with made-up times
+- [x] `src/server/http.rs` -- request parsing (GET only, 8 KiB, read timeout), checks R1, fixed security headers; unit tests
+- [x] `src/server/state.rs` -- private state folder, key, lock, program identity, folder ids
+- [x] `src/server/mod.rs` -- server: TCP and control socket loops, routes, shared state, E7
+- [x] `src/server/client.rs` -- connect, start in background (`Cargo.toml`: `libc` for `setsid`), replace another build
+- [x] `src/main.rs`, `src/lib.rs`, `tests/embedded_page.rs` -- commands
+- [x] `page/src/main.ts` -- show the folder
+- [x] `tests/server.rs` -- S1–S4, R1, R2, two folders, E1–E4 end to end; temp state folder, port 0, no process left
+- [x] `README.md`, `AGENTS.md`, `docs/plan.md` -- only the lines this part makes wrong or proves; the entrance address is private, never committed, renewed by deleting `key` and restarting; the development settings; the notes for parts 4 and 5
 
 **Acceptance Criteria:**
 - WHEN two folders are open, each address shall serve only its own path.
@@ -154,6 +154,10 @@ The redirect puts the folder's address in the tab, so a reload stays on it. At m
 **Seen in T3 Code's source** (not run): the desktop app tunnels `127.0.0.1` to the code machine with the address unchanged; each run opens a new tab, with no wait and no retry; the web app on a second machine may rewrite the host to the machine's network address, which a loopback-only server refuses. That last one is for part 5.
 
 ## Implementation Notes
+
+- Built one module at a time by Claude Sonnet agents, each diff checked before the next.
+- Added while building: a list retires the clicks its tab could have taken; `src/server/pages.rs` holds routing and the list page; a replacement with no port asked for reuses the old port.
+- Checked by hand: the entrance, redirect and page script in headless Firefox; idle server about 3 MB resident, 2 threads.
 
 ## Plan Change Log
 
