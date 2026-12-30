@@ -1,7 +1,7 @@
 //! Temporary folders, and the index copy made in one so that reading a split
 //! index changes nothing.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -40,7 +40,6 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        // Links are removed, not followed.
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -63,7 +62,20 @@ impl Repository {
             // One that is gone holds nothing.
             .filter_map(|path| Path::new(OsStr::from_bytes(path)).canonicalize().ok())
             .any(|worktree| temp.starts_with(worktree));
-        if other {
+        // With a separate git folder, that list names it in place of the main
+        // worktree, so also ask from each folder above that has a `.git`.
+        let common = self.common_dir()?.canonicalize()?;
+        let ours = temp
+            .ancestors()
+            .filter(|folder| folder.join(".git").exists())
+            .any(|folder| {
+                let args = ["rev-parse", "--git-common-dir"];
+                Git::new(folder).run(&args).is_ok_and(|output| {
+                    let found = folder.join(path_from(output)).canonicalize();
+                    found.is_ok_and(|found| found == common)
+                })
+            });
+        if other || ours {
             return Ok(None);
         }
         Ok(Some(Scratch::new(&temp)?))
@@ -80,14 +92,8 @@ impl Repository {
     /// index, joined in a throwaway repository.
     pub(super) fn keep_shared_index(&self, git: &mut Git) -> Result<(), Error> {
         let index = self.git_dir.join("index");
-        let mut shared = Vec::new();
-        for entry in fs::read_dir(&self.git_dir)? {
-            let name = entry?.file_name();
-            if name.as_bytes().starts_with(SHARED_INDEX) {
-                shared.push(name);
-            }
-        }
-        if shared.is_empty() {
+        // Without an index, a shared one left behind is never read.
+        if self.shared_indexes()?.is_empty() || !index.exists() {
             return Ok(());
         }
         let Some(scratch) = self.scratch()? else {
@@ -103,16 +109,28 @@ impl Repository {
         let modified = fs::metadata(&index)?.modified()?;
         let copy = scratch.0.join("index");
         fs::copy(index, &copy)?;
-        for name in shared {
+        // Listed after the index is copied: git writes a shared index before
+        // the index that names it.
+        for name in self.shared_indexes()? {
             fs::copy(self.git_dir.join(&name), scratch.0.join(&name))?;
         }
-        throwaway.run(&["update-index", "--no-split-index"])?;
-        // Git trusts a file's recorded state only if the index is newer.
-        File::options()
-            .write(true)
-            .open(&copy)?
-            .set_modified(modified)?;
+        // Named, as `safe.bareRepository` may forbid finding it.
+        throwaway.run(&["--git-dir=.", "update-index", "--no-split-index"])?;
+        // Git trusts a file's recorded state only if the index is newer. The
+        // copy may be read-only, which still lets its owner set the time.
+        File::open(&copy)?.set_modified(modified)?;
         git.use_index(Arc::new(scratch));
         Ok(())
+    }
+
+    fn shared_indexes(&self) -> io::Result<Vec<OsString>> {
+        let mut shared = Vec::new();
+        for entry in fs::read_dir(&self.git_dir)? {
+            let name = entry?.file_name();
+            if name.as_bytes().starts_with(SHARED_INDEX) {
+                shared.push(name);
+            }
+        }
+        Ok(shared)
     }
 }

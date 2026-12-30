@@ -534,6 +534,16 @@ const LINKED: &str = "BRANCHPEEK_TEST_SAFETY_LINKED";
 /// main worktree; setting variables in this process would need `unsafe`.
 #[test]
 fn no_temporary_folder_in_another_worktree() {
+    another_worktree("safety::no_temporary_folder_in_another_worktree", false);
+}
+
+#[test]
+fn no_temporary_folder_beside_a_separate_git_folder() {
+    let name = "safety::no_temporary_folder_beside_a_separate_git_folder";
+    another_worktree(name, true);
+}
+
+fn another_worktree(test: &str, separate: bool) {
     if let Some(linked) = std::env::var_os(LINKED) {
         let (entries, errors) = use_everything(Path::new(&linked), "main");
         assert!(errors.is_empty(), "{errors:?}");
@@ -549,6 +559,15 @@ fn no_temporary_folder_in_another_worktree() {
     let root = fixture.path();
     fixture.commit("old", &lines("old"));
     let temp = Temp::new();
+    if separate {
+        let git_dir = temp.path().join("git-dir");
+        fixture.git(&[
+            OsStr::new("init"),
+            OsStr::new("-q"),
+            OsStr::new("--separate-git-dir"),
+            git_dir.as_os_str(),
+        ]);
+    }
     let linked = temp.path().join("linked");
     fixture.git(&[
         OsStr::new("worktree"),
@@ -563,7 +582,7 @@ fn no_temporary_folder_in_another_worktree() {
 
     let before = snapshot_of(&[root, &linked]);
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "safety::no_temporary_folder_in_another_worktree"])
+        .args(["--exact", test])
         .env(LINKED, &linked)
         .env("TMPDIR", &inside)
         .output()
@@ -572,4 +591,57 @@ fn no_temporary_folder_in_another_worktree() {
     assert!(output.status.success(), "{report}");
     assert!(report.contains("1 passed"), "{report}");
     assert_same(&before, &snapshot_of(&[root, &linked]));
+}
+
+#[test]
+fn a_shared_index_left_behind() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    fixture.commit("file", "one\n");
+    run(root, &["update-index", "--split-index"]);
+    run(root, &["update-index", "--no-split-index"]);
+    let index = root.join(".git/index");
+
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o444)).unwrap();
+    let before = snapshot_of(&[root]);
+    let (_, errors) = use_everything(root, "main");
+    assert!(errors.is_empty(), "read-only index: {errors:?}");
+    assert_same(&before, &snapshot_of(&[root]));
+
+    fs::remove_file(index).unwrap();
+    let (entries, errors) = use_everything(root, "main");
+    assert!(errors.is_empty(), "no index: {errors:?}");
+    assert!(!entries.is_empty());
+}
+
+const HARDENED: &str = "BRANCHPEEK_TEST_SAFETY_HARDENED";
+
+/// Runs itself again with a home folder whose settings forbid finding a bare
+/// repository.
+#[test]
+fn a_split_index_where_bare_repositories_must_be_named() {
+    if let Some(root) = std::env::var_os(HARDENED) {
+        let (entries, errors) = use_everything(Path::new(&root), "main");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!entries.is_empty());
+        return;
+    }
+
+    let fixture = Fixture::new();
+    fixture.commit("file", "one\n");
+    run(fixture.path(), &["update-index", "--split-index"]);
+    let home = Temp::new();
+    let settings = "[safe]\n\tbareRepository = explicit\n";
+    fs::write(home.path().join(".gitconfig"), settings).unwrap();
+    let test = "safety::a_split_index_where_bare_repositories_must_be_named";
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(HARDENED, fixture.path())
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("1 passed"), "{report}");
 }
