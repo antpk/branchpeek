@@ -544,6 +544,9 @@ pub(super) fn visible(name: &[u8]) -> String {
                 || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
             if hidden {
                 let _ = write!(shown, "{}", c.escape_unicode());
+            } else if c == '\\' {
+                // Doubled, so that no name can pass for an escape.
+                shown.push_str("\\\\");
             } else {
                 shown.push(c);
             }
@@ -812,6 +815,8 @@ mod tests {
         let plain = "é 日 \u{200d}\u{2028}\u{2029}\u{202f}\u{2065}\u{206a}";
         assert_eq!(visible(plain.as_bytes()), plain);
         assert_eq!(visible(b"a\xff"), r"a\xff");
+        assert_eq!(visible(br"a\xff"), r"a\\xff");
+        assert_eq!(visible(br"a\u{202e}"), r"a\\u{202e}");
 
         let odd = "a\u{202e}b";
         let shown = r"a\\u{202e}b";
