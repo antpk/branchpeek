@@ -11,6 +11,17 @@ See what a branch changes: the project's files on the left, a side-by-side diff 
 - Open from a [T3 Code](https://github.com/pingdotgg/t3code) button or a browser, also when the code is on another machine
 - Only ever read your repository, never change it
 
+## Working on it
+
+You need Rust (the version in `rust-toolchain.toml`) and Node (the version in `.node-version`). Node only builds the page and runs the checks.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+```
+
+`npm run check` runs everything CI runs. Its last step scans for secrets and private details; on first use it downloads [gitleaks](https://github.com/gitleaks/gitleaks). To also catch words of your own, list them one per line in `docs/private/words.txt`, which git ignores.
+
 ## Licence
 
 [MIT](LICENSE)
