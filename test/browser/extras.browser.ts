@@ -1,10 +1,13 @@
-// HTML inside Markdown in the built program and a real browser: what is drawn
-// keeps the order and the nesting of the file, nothing from the file runs,
-// loads, or changes an element, and the colour scheme picks the drawn picture.
+// What the built program and a real browser do with two extras: HTML inside
+// Markdown keeps the order and the nesting of the file, nothing from the file
+// runs, loads, or changes an element, and the colour scheme picks the drawn
+// picture; and the two sides of a changed PDF scroll together.
 // Run with `node --test test/browser/extras.browser.ts`, after
 // `npm run build:page && cargo build --release --locked`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type Spot, spotOf, topOf } from "../../page/src/pdf-rules.ts";
+import type { Frame } from "./devtools.ts";
 import {
   COMPONENT_STYLES,
   check,
@@ -12,10 +15,13 @@ import {
   click,
   type Expected,
   inPage,
+  pause,
   png,
+  type Run,
   type Sample,
   withSample,
 } from "./harness.ts";
+import { PAGE, pages } from "./pdf-sample.ts";
 
 /** The new side's drawing of the chosen file. */
 const NEW = '#rendered .markdown[aria-label^="The new version"]';
@@ -264,6 +270,211 @@ return [
       "the deep drawing",
     );
     assert.ok(Date.now() - started < 15_000, "the deep file draws quickly");
+
+    check(run, EXPECTED);
+  });
+});
+
+/** A PDF whose old side has 3 pages and whose new side has 8. */
+function pdfSample(): Sample {
+  return {
+    before: { "changed.pdf": pages(3, PAGE.width, PAGE.height) },
+    after: { "changed.pdf": pages(8, PAGE.width, PAGE.height) },
+  };
+}
+
+/** `document.querySelectorAll` that no name in a file can stand in for. */
+const ALL = (selector: string) =>
+  `Array.from(Document.prototype.querySelectorAll.call(document, ${JSON.stringify(selector)}))`;
+
+/** Black is in the lower half of every made-up page, once it is drawn. */
+const PAINTED = `location.pathname === '/pdf' && ${ALL("canvas")}.some((c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 50 && d[i + 3] > 200) return true;
+  return false;
+})`;
+
+/** The frame's page boxes, in document coordinates. */
+const BOXES = `${ALL(".page")}.map((b) => {
+  const r = b.getBoundingClientRect();
+  return { top: r.top + scrollY, height: r.height };
+})`;
+
+/** Scrolls `frame` to `at` into page `index`, as a reader would. */
+const toSpot = (frame: Frame, index: number, at: number) =>
+  frame.evaluate(`(() => {
+    const boxes = ${ALL(".page")};
+    const r = boxes[${index}].getBoundingClientRect();
+    scrollTo(0, r.top + scrollY + ${at} * r.height);
+  })()`);
+
+type Box = { top: number; height: number };
+
+/** The frame's place, among its page boxes. */
+const placeOf = async (frame: Frame): Promise<Spot> => {
+  const [top, boxes] = (await Promise.all([
+    frame.evaluate("scrollY"),
+    frame.evaluate(BOXES),
+  ])) as [number, Box[]];
+  return spotOf(top, boxes.length, (i) => boxes[i]);
+};
+
+/** The same page, and a place within a small tolerance of the one wanted. */
+const sameSpot = (got: Spot, want: Spot) =>
+  got.page === want.page && Math.abs(got.at - want.at) <= 0.005;
+
+/** The two frames of `changed.pdf`, once both are painted: old first. */
+async function pdfSides(run: Run): Promise<[Frame, Frame]> {
+  const { frames } = run.browser;
+  await choose(run.browser, "changed.pdf");
+  for (let tries = 0; ; tries++) {
+    const found: { x: number; text: string; frame: Frame }[] = [];
+    for (const frame of frames()) {
+      const text = await frame
+        .evaluate(
+          "location.pathname === '/pdf' && document.querySelector('p')?.textContent",
+        )
+        .catch(() => "");
+      if (text) found.push({ x: (await frame.reveal()).x, text, frame });
+    }
+    const pair = found.sort((a, b) => a.x - b.x);
+    if (
+      pair.length === 2 &&
+      pair[0].text === "3 pages" &&
+      pair[1].text === "8 pages"
+    ) {
+      for (const { frame } of pair) {
+        for (let painted = 0; ; painted++) {
+          if (await frame.evaluate(PAINTED).catch(() => false)) break;
+          assert.ok(painted < 500, "a page of changed.pdf is painted");
+          await pause(20);
+        }
+      }
+      return [pair[0].frame, pair[1].frame];
+    }
+    assert.ok(tries < 500, "changed.pdf: the old and the new frame");
+    await pause(20);
+  }
+}
+
+/** Waits until `frame` rests within `tol` pixels of the spot `want`. */
+async function waitSpot(
+  frame: Frame,
+  want: Spot,
+  boxes: Box[],
+  tol = 2,
+): Promise<number> {
+  const to = topOf(want, boxes.length, (i) => boxes[i]);
+  for (let tries = 0; ; tries++) {
+    const top = (await frame.evaluate("scrollY")) as number;
+    if (Math.abs(top - to) <= tol) return top;
+    assert.ok(tries < 500, `the frame reaches page ${want.page} at ${want.at}`);
+    await pause(20);
+  }
+}
+
+/** Waits until `frame` rests at the spot `want`, by the boxes it has now. */
+async function waitPlace(frame: Frame, want: Spot): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    if (sameSpot(await placeOf(frame), want)) return;
+    assert.ok(tries < 500, `the frame reaches page ${want.page} at ${want.at}`);
+    await pause(20);
+  }
+}
+
+/** Waits until `frame` rests at the very end of its document. */
+async function waitEnd(frame: Frame): Promise<number> {
+  for (let tries = 0; ; tries++) {
+    const [top, end] = (await frame.evaluate(
+      "[scrollY, document.documentElement.scrollHeight - document.documentElement.clientHeight]",
+    )) as [number, number];
+    if (Math.abs(top - end) <= 1) return top;
+    assert.ok(tries < 500, "the frame rests at its end");
+    await pause(20);
+  }
+}
+
+test("the two sides of a changed PDF scroll together", {
+  timeout: 120_000,
+}, async (t) => {
+  await withSample(t, pdfSample, async (run) => {
+    const { browser } = run;
+    const { page } = browser;
+    await run.open();
+    const [oldFrame, newFrame] = await pdfSides(run);
+    const oldBoxes = (await oldFrame.evaluate(BOXES)) as Box[];
+    const newBoxes = (await newFrame.evaluate(BOXES)) as Box[];
+
+    // Scrolling the old frame to the middle of page 2 brings the new frame
+    // to the same page and place.
+    await toSpot(oldFrame, 1, 0.5);
+    await pause(500);
+    const oldTop = (await oldFrame.evaluate("scrollY")) as number;
+    const want = spotOf(oldTop, oldBoxes.length, (i) => oldBoxes[i]);
+    assert.ok(
+      sameSpot(want, { page: 1, at: 0.5 }),
+      "the old frame is mid page 2",
+    );
+    const newTop = await waitSpot(newFrame, want, newBoxes);
+    assert.ok(
+      sameSpot(
+        spotOf(newTop, newBoxes.length, (i) => newBoxes[i]),
+        want,
+      ),
+      "the new frame is at the same page and place",
+    );
+
+    // The old frame does not move again afterwards: no chasing.
+    await pause(400);
+    assert.equal(
+      (await oldFrame.evaluate("scrollY")) as number,
+      oldTop,
+      "the old frame rests where the reader put it",
+    );
+
+    // Scrolling the new frame to page 7 leaves the old frame resting at its
+    // end, and the new frame where it was put.
+    await toSpot(newFrame, 6, 0.5);
+    await waitEnd(oldFrame);
+    assert.ok(
+      sameSpot(await placeOf(newFrame), { page: 6, at: 0.5 }),
+      "the new frame stays at page 7",
+    );
+
+    // Scrolling the old frame again moves the new frame again.
+    await toSpot(oldFrame, 0, 0.5);
+    await waitSpot(newFrame, { page: 0, at: 0.5 }, newBoxes);
+
+    // One column: the new side is shown and the old side is hidden. Scroll
+    // the new side to the middle of page 2, then switch to the old side:
+    // the follow that arrived while it was hidden lands when it is shown,
+    // at the linked place.
+    await page.evaluate(`(() => {
+      const choice = document.getElementById('view');
+      choice.value = 'unified';
+      choice.dispatchEvent(new Event('change'));
+    })()`);
+    await page.waitFor(
+      "!document.getElementById('one-side').hidden",
+      "the side buttons",
+    );
+    await toSpot(newFrame, 1, 0.5);
+    // The follow reaches the hidden side without moving the shown one, so
+    // the new frame stays where it was put. Checked before the swap, because
+    // a side that is hidden no longer reports its place.
+    await pause(250);
+    assert.ok(
+      sameSpot(await placeOf(newFrame), { page: 1, at: 0.5 }),
+      "the new frame stays where it was put",
+    );
+    await click(browser, "document.getElementById('side-old')", "the old side");
+    await page.waitFor(
+      "document.getElementById('side-old').getAttribute('aria-pressed') === 'true'",
+      "the old side shown",
+    );
+    // The shown side is wider now than in two columns: the place is asked
+    // for by the spot, not by the pixels of the older width.
+    await waitPlace(oldFrame, { page: 1, at: 0.5 });
 
     check(run, EXPECTED);
   });
