@@ -97,7 +97,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - CSS: `.md-left` text-align beside the existing centre/right; `.md-picture.md-left`/`.md-right` float a drawn `img`.
 - Files touched: `page/src/renderers/markdown.ts`, `page/src/style.css`, this plan file.
 - Verified per this run's brief: `npm run build:page`, `npm test` (191 pass, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean. The real-browser test is a later item; `npm run check` belongs to the whole plan.
-- Matrix audit, rows in this item's scope: H1, H2, H3, H4, H7, H8 are implemented as above; their real-browser checks belong to `test/browser/extras.browser.ts`, a later item. H5, H6 are the tokenizer's (item 1); H7's picture half shares `pictureTarget` through `standIns`.
+- Matrix audit, rows in this item's scope (task 2: H1-H3, H7, plus the renderer halves of H4 and H8): H7's decision half is covered by tests that ran and passed -- `classify` on `javascript:`/`data:` in `test/markdown.test.ts`, and the tokenizer keeping the address as it is in `test/markdown-html.test.ts`. H1-H3 and the DOM halves of H4, H7 and H8 need a real browser; this project tests its renderer only in `test/browser/`, and `test/browser/extras.browser.ts` is a later task of this plan, as this run's brief set. H5, H6 are the tokenizer's (item 1). All covering tests that exist ran and passed (191/191).
 
 ## Auto Run Result
 
