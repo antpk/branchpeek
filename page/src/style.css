@@ -723,6 +723,14 @@ button[aria-disabled="true"] {
   color: light-dark(var(--shiki-light), var(--shiki-dark));
 }
 
+.markdown kbd {
+  padding: 0.05em 0.35em;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+}
+
 .markdown .md-html {
   white-space: pre-wrap;
 }
@@ -742,12 +750,58 @@ button[aria-disabled="true"] {
   text-align: left;
 }
 
+.markdown .md-left {
+  text-align: left;
+}
+
 .markdown .md-center {
   text-align: center;
 }
 
 .markdown .md-right {
   text-align: right;
+}
+
+/* A drawn `img` with an `align` floats in its column. */
+.markdown .md-picture.md-left {
+  float: left;
+  margin: 0 1em 0.5em 0;
+}
+
+.markdown .md-picture.md-right {
+  float: right;
+  margin: 0 0 0.5em 1em;
+}
+
+/*
+ * A drawn `picture`: its sources are holders like an `img`'s, and the colour
+ * scheme picks which one shows. Only the first source of each scheme is ever
+ * shown, and the `img` stands in until its scheme has one. Nothing here is a
+ * listener, a `<source>` element or a srcset, and no `display: contents`, so
+ * a link wrapping a picture still works.
+ */
+.markdown .md-src {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .markdown .md-has-dark .md-src-dark {
+    display: inline;
+  }
+
+  .markdown .md-has-dark .md-fallback {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  .markdown .md-has-light .md-src-light {
+    display: inline;
+  }
+
+  .markdown .md-has-light .md-fallback {
+    display: none;
+  }
 }
 
 .markdown tbody tr:nth-child(even) {

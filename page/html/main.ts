@@ -7,6 +7,7 @@
 // form and of the window. So everything of the DOM that is used after the file
 // is in place is taken here, first.
 import {
+  createHold,
   createSteady,
   type Draw,
   type FromFrame,
@@ -19,9 +20,11 @@ import {
   MAX_ELEMENTS,
   type Named,
   readDraw,
+  readFollow,
   readHave,
   readTheme,
   type Styled,
+  shareOf,
 } from "../src/html-rules.ts";
 
 /** A method of a prototype, to be called on a node whatever its names are. */
@@ -41,8 +44,8 @@ function getter<T, R>(prototype: object, name: string): (on: T) => R {
 
 const own = document;
 const host = window.parent;
-const later = window.setTimeout.bind(window);
 const scrollTo = window.scrollTo.bind(window);
+const raf = window.requestAnimationFrame.bind(window);
 const styleOf = window.getComputedStyle.bind(window);
 const Observer = ResizeObserver;
 
@@ -126,9 +129,30 @@ let drawn = false;
 let wanted: Wanted | null = null;
 /** What was drawn, and the style that follows the colour scheme. */
 let current: { draw: Draw; base: Element | null } | null = null;
+/** The other side's share of the scroll range, until the reader moves. */
+let target: number | null = null;
+/** The place the page last set, so that its echo does not lead. */
+const hold = createHold();
+
+/** The element that fills the frame: the file's root once it is in. */
+const filling = () => rootOf(own);
+/** How far the document scrolls; a share of it is the target. */
+const max = () => filling().scrollHeight - innerHeight;
 
 listen(window, "message", (event: MessageEvent) => {
   if (event.source !== host) return;
+  const follow = readFollow(event.data);
+  if (follow) {
+    // Only a drawn "page" frame links; a "fit" frame is as high as it is.
+    if (drawn && current?.draw.mode === "page") {
+      target = follow.share;
+      // A new follow overrides what this side has not reported yet. Without a
+      // held place, `apply` would take where the view is for the reader's move.
+      hold.hold(scrollY);
+      apply();
+    }
+    return;
+  }
   const theme = readTheme(event.data);
   if (theme) {
     if (current?.draw.mode !== "fit") return;
@@ -372,10 +396,34 @@ function show(asked: Wanted, have: Have): void {
   }
 }
 
+/** Scrolls to the target, once the document is there and the frame has a size. */
+function apply(): void {
+  if (target === null || innerWidth === 0 || innerHeight === 0) return;
+  const span = max();
+  if (span <= 0) return;
+  // The reader moved the view away from the place the page last put it: the
+  // target is done, and putting the view back would hide that move.
+  if (hold.leads(scrollY, max())) {
+    target = null;
+    return;
+  }
+  // The file's CSS may ask for a smooth scroll: the place is set at once.
+  scrollTo({ top: target * span, left: scrollX, behavior: "instant" });
+  hold.hold(scrollY);
+}
+
 /** Goes back to where the reader was, again once the pictures have a size. */
 function restore({ scroll: { top, left } }: Draw): void {
-  scrollTo(left, top);
-  const reached = { x: window.scrollX, y: window.scrollY };
+  // The browser's own anchoring would move the view as pictures get a size,
+  // and only the reader and the page may move it.
+  (filling() as HTMLElement).style.setProperty(
+    "overflow-anchor",
+    "none",
+    "important",
+  );
+  scrollTo({ top, left, behavior: "instant" });
+  hold.hold(scrollY);
+  const across = scrollX;
   const images = Array.from(all(own, "img")) as HTMLImageElement[];
   const decode = method<Element, [], Promise<void>>(
     HTMLImageElement.prototype,
@@ -383,11 +431,27 @@ function restore({ scroll: { top, left } }: Draw): void {
   );
   void Promise.allSettled(images.map((image) => decode(image))).then(() => {
     // Not after the reader has moved.
-    if (window.scrollX === reached.x && window.scrollY === reached.y) {
-      scrollTo(left, top);
+    if (scrollX !== across || hold.leads(scrollY, max())) return;
+    // The pictures have their size now, so the range may have changed: the
+    // place the page wants, or the other side's share, is taken again.
+    if (target !== null) apply();
+    else {
+      scrollTo({ top, left, behavior: "instant" });
+      hold.hold(scrollY);
     }
   });
 }
+
+// A frame that is hidden has no size; the place it lands on when it is shown
+// again is not the reader's. It is taken as held at once, so that a target
+// that arrived while the frame had no size is not dropped as a move, and is
+// then put where the page wants it.
+function rest(): void {
+  if (innerWidth === 0 || innerHeight === 0) return;
+  hold.hold(scrollY);
+  if (target !== null) apply();
+}
+listen(window, "resize", rest);
 
 /** The former link that holds `node`, if one does. */
 function linkAt(node: Node | null): Element | null {
@@ -442,12 +506,30 @@ function watch(): void {
   });
   let waiting = false;
   listen(window, "scroll", () => {
+    // The reader moved: the target is done. Seen here and now, so a picture
+    // still loading cannot put the view back at the target and keep it alive
+    // past the move that ended it.
+    if (target !== null && hold.leads(scrollY, max())) target = null;
     if (waiting) return;
     waiting = true;
-    // The place at the end of the wait, so the last one is never lost.
-    later(() => {
+    // One report per frame, from the place at the end of it, so the last one
+    // is never lost.
+    raf(() => {
       waiting = false;
-      reply({ type: "scroll", top: window.scrollY, left: window.scrollX });
-    }, 100);
+      // A frame with no size has no view of its own: its place is the one the
+      // page gives it, and its scroll event is the landing, not the reader.
+      const span = max();
+      const lead =
+        innerWidth > 0 && innerHeight > 0 && hold.leads(scrollY, max())
+          ? shareOf(scrollY, span)
+          : null;
+      // The reader moved: the target is done, and the place they moved to is
+      // now the place at rest, so the next report from it is an echo.
+      if (lead !== null) {
+        target = null;
+        hold.hold(scrollY);
+      }
+      reply({ type: "scroll", top: scrollY, left: scrollX, lead });
+    });
   });
 }

@@ -13,6 +13,9 @@ import {
 } from "./html-rules.ts";
 import { createQueue } from "./queue.ts";
 
+/** A frame's scroll report: where it is, and the share it leads with. */
+type Scrolled = Place & { lead: number | null };
+
 export const PAGE_TOO_SLOW =
   "Drawing this took too long and was stopped. Code shows it.";
 export const PAGE_FAILED = "This could not be drawn. Code shows it.";
@@ -28,7 +31,7 @@ export type Framing = {
   resources(want: Want): Promise<{ have: Have; leftOut: boolean }>;
   link(href: string): void;
   key(key: string): void;
-  scrolled(to: Place): void;
+  scrolled(to: Scrolled): void;
 };
 
 /** A drawn frame, what it asked for, and the answer it was given. */

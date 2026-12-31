@@ -4,12 +4,15 @@ import {
   canvasScale,
   codeVersions,
   losesText,
+  MAX_PAGES,
   MAX_PIXELS,
   pageCount,
   pdfSentence,
   readFromPdf,
   readToFrame,
+  spotOf,
   toDraw,
+  topOf,
   toRelease,
 } from "../page/src/pdf-rules.ts";
 import { renderKind } from "../page/src/rendered.ts";
@@ -57,6 +60,101 @@ test("only what may be said is read from either side", () => {
   assert.equal(readFromPdf({ type: "scroll", top: Number.NaN, left: 0 }), null);
   assert.equal(readFromPdf({ type: "link", href: "x" }), null);
   assert.equal(readToFrame({ type: "open", bytes: [1] }), null);
+});
+
+test("a follow is a place within the pages, and nothing else is", () => {
+  assert.deepEqual(readToFrame({ type: "follow", page: 3, at: 0.5 }), {
+    type: "follow",
+    page: 3,
+    at: 0.5,
+  });
+  for (const change of [
+    { page: -1 },
+    { page: MAX_PAGES },
+    { page: 1.5 },
+    { page: "2" },
+    { at: -0.1 },
+    { at: 1.1 },
+    { at: Number.NaN },
+    { at: "0" },
+  ]) {
+    assert.equal(
+      readToFrame({ type: "follow", page: 2, at: 0.5, ...change }),
+      null,
+    );
+  }
+  assert.equal(readToFrame({ type: "follow" }), null);
+});
+
+test("a scroll report carries its lead, absent or null as null", () => {
+  const report = { type: "scroll", top: 10, left: 0 };
+  assert.deepEqual(readFromPdf(report), { ...report, lead: null });
+  assert.deepEqual(readFromPdf({ ...report, lead: null }), {
+    ...report,
+    lead: null,
+  });
+  const lead = { page: 2, at: 0.25 };
+  assert.deepEqual(readFromPdf({ ...report, lead }), { ...report, lead });
+  for (const bad of [
+    { page: 2 },
+    { page: -1, at: 0 },
+    { page: 2.5, at: 0 },
+    { page: 2, at: 2 },
+    5,
+    "x",
+  ]) {
+    assert.equal(readFromPdf({ ...report, lead: bad }), null);
+  }
+});
+
+test("a place in the pages is found by halving, and back to pixels", () => {
+  const boxes = Array.from({ length: 1000 }, (_, i) => ({
+    top: i * 100,
+    height: 100,
+  }));
+  let asked = 0;
+  const box = (index: number) => {
+    asked += 1;
+    return boxes[index];
+  };
+  assert.deepEqual(spotOf(250, 1000, box), { page: 2, at: 0.5 });
+  asked = 0;
+  assert.deepEqual(spotOf(50_000, 1000, box), { page: 500, at: 0 });
+  assert.ok(asked <= 11, `asked for ${asked} of the boxes`);
+  assert.deepEqual(spotOf(0, 1000, box), { page: 0, at: 0 });
+  assert.deepEqual(spotOf(-5, 1000, box), { page: 0, at: 0 });
+  assert.deepEqual(spotOf(250, 0, box), { page: 0, at: 0 });
+  const spaced = [
+    { top: 100, height: 100 },
+    { top: 200, height: 100 },
+    { top: 300, height: 100 },
+  ];
+  assert.deepEqual(
+    spotOf(50, 3, () => spaced[0]),
+    { page: 0, at: 0 },
+  );
+  assert.deepEqual(
+    spotOf(150, 3, (i) => spaced[i]),
+    { page: 0, at: 0.5 },
+  );
+  assert.deepEqual(
+    spotOf(250, 3, () => ({ top: 0, height: 0 })),
+    {
+      page: 2,
+      at: 0,
+    },
+  );
+  const gap = [
+    { top: 0, height: 50 },
+    { top: 200, height: 50 },
+  ];
+  assert.deepEqual(
+    spotOf(120, 2, (i) => gap[i]),
+    { page: 0, at: 1 },
+  );
+  assert.equal(topOf({ page: 0, at: 0 }, 1000, box), 0);
+  assert.equal(topOf({ page: 2, at: 0.5 }, 1000, box), 250);
+  assert.equal(topOf({ page: 12, at: 0 }, 12, box), Number.MAX_SAFE_INTEGER);
 });
 
 test("a huge page gets a small canvas", () => {

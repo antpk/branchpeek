@@ -104,6 +104,26 @@ export function setUpRenderedView(
     sheet.scrollTop = to.top;
     sheet.scrollLeft = to.left;
   };
+  // A side that follows by itself leads when its frame moves: the other
+  // sides are told to follow, and the one that led is left alone. A side that
+  // is not shown leads nothing: its frame's place was dropped while it was
+  // hidden, and that landing is not the reader.
+  area.addEventListener(
+    "lead",
+    (event) => {
+      const { detail } = event as CustomEvent;
+      const from = event.target;
+      const led = boxes().find(({ box }) => sheetOf(box) === from);
+      if (led?.box.hidden) return;
+      for (const { box } of boxes()) {
+        const sheet = sheetOf(box);
+        if (sheet && sheet !== from) {
+          sheet.dispatchEvent(new CustomEvent("follow", { detail }));
+        }
+      }
+    },
+    true,
+  );
   return {
     /** For a file that has a rendered view. */
     async prepare(
@@ -187,7 +207,12 @@ export function setUpRenderedView(
         .map(position)
         .find((at) => at !== null) ?? null,
     scrollTo(to: Position): void {
-      for (const { box } of boxes()) move(box, to);
+      for (const { box } of boxes()) {
+        const sheet = sheetOf(box);
+        // A linked side follows the other by itself, and holds its own place.
+        if (sheet?.hasAttribute("data-linked")) continue;
+        move(box, to);
+      }
     },
     clear(): void {
       drawn = null;

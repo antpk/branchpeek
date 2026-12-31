@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  createHold,
   createSteady,
   firstCandidate,
   isDropped,
@@ -8,8 +9,10 @@ import {
   MAX_HEIGHT,
   MIN_HEIGHT,
   readDraw,
+  readFollow,
   readFromFrame,
   readHave,
+  shareOf,
 } from "../page/src/html-rules.ts";
 import { htmlDocument } from "../scripts/frame.ts";
 
@@ -69,7 +72,8 @@ test("a frame's messages are checked, and its height is bounded", () => {
   for (const message of [
     { type: "failed" },
     { type: "link", href: "a.html" },
-    { type: "scroll", top: 2, left: -3 },
+    { type: "scroll", top: 2, left: -3, lead: null },
+    { type: "scroll", top: 2, left: -3, lead: 0.5 },
     { type: "key", key: "j" },
     { type: "key", key: "Escape" },
   ]) {
@@ -79,11 +83,58 @@ test("a frame's messages are checked, and its height is bounded", () => {
     { type: "key", key: "Enter" },
     { type: "link" },
     { type: "scroll", top: 2 },
+    { type: "scroll", top: 2, left: 0, lead: 1.5 },
+    { type: "scroll", top: 2, left: 0, lead: -0.1 },
+    { type: "scroll", top: 2, left: 0, lead: "x" },
     { type: "draw" },
     "ok",
   ]) {
     assert.equal(readFromFrame(message), null);
   }
+});
+
+test("a follow is a share of the scroll range, and nothing else is", () => {
+  assert.deepEqual(readFollow({ type: "follow", share: 0.5 }), {
+    type: "follow",
+    share: 0.5,
+  });
+  assert.deepEqual(readFollow({ type: "follow", share: 0 }), {
+    type: "follow",
+    share: 0,
+  });
+  for (const change of [
+    { share: -0.1 },
+    { share: 1.1 },
+    { share: Number.NaN },
+    { share: "x" },
+    { share: undefined },
+    { type: "scroll" },
+  ]) {
+    assert.equal(readFollow({ type: "follow", share: 0.5, ...change }), null);
+  }
+  assert.equal(readFollow(null), null);
+  assert.equal(shareOf(50, 100), 0.5);
+  assert.equal(shareOf(200, 100), 1);
+  assert.equal(shareOf(-5, 100), 0);
+  assert.equal(shareOf(10, 0), null);
+  assert.equal(shareOf(10, -1), null);
+});
+
+test("a hold marks the frame's own reports", () => {
+  const hold = createHold();
+  assert.ok(hold.leads(10, 100), "nothing held");
+  hold.hold(10);
+  assert.ok(!hold.leads(10, 100), "the held place");
+  assert.ok(!hold.leads(11, 100), "within a pixel");
+  assert.ok(!hold.leads(9, 100), "within a pixel");
+  assert.ok(hold.leads(11.5, 100), "more than a pixel away");
+  assert.ok(hold.leads(0, 100), "the held place is forgotten");
+  hold.hold(90);
+  assert.ok(!hold.leads(40, 40), "clamped to a new, nearer end");
+  assert.ok(!hold.leads(40, 80), "that place is now the held one");
+  assert.ok(hold.leads(20, 80), "the reader, back from there");
+  hold.hold(50);
+  assert.ok(hold.leads(70, 200), "the reader, while the page grew");
 });
 
 test("what could run, load or lead away is left out", () => {

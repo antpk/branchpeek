@@ -10,6 +10,7 @@ import { MAX_DIAGRAMS, TOO_MANY } from "../diagram-rules.ts";
 import { LANGUAGES, type Language, languageFor } from "../highlight.ts";
 import { createLexer, LEX_TIME } from "../lex.ts";
 import { loadPicture } from "../loader.ts";
+import { htmlTokens } from "../markdown-html.ts";
 import {
   classify,
   createSlugger,
@@ -51,6 +52,9 @@ type Picture = {
   href: string;
   alt: string;
   title: string;
+  /** A drawn `<img>` may name its size; a Markdown image never does. */
+  width?: string;
+  height?: string;
 };
 type Code = { code: HTMLElement; language: Language; text: string };
 
@@ -120,6 +124,293 @@ function rawHtml(page: Page, parent: Node, html: string, block: boolean): void {
   });
 }
 
+/** The elements that hold nothing and are never put on the stack. */
+const VOID = new Set(["br", "hr", "img", "source"]);
+
+/** The headings that get an anchor when one is drawn from HTML. */
+const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+
+/**
+ * The state one open `picture` keeps for the sources inside it. The colour
+ * scheme pick is CSS: the first source of each scheme gets the holder its
+ * scheme shows, a later one of the same scheme is ignored.
+ */
+type Pick = {
+  dark: boolean;
+  light: boolean;
+  /** Source records still waiting for the `img`'s alt and size. */
+  pending: Picture[];
+};
+
+/**
+ * One token list being walked, with its own stack of open elements. An element
+ * one token opened stays the parent of the tokens that follow, Markdown or
+ * HTML, until its closing tag or the end of the list.
+ */
+type Scope = {
+  /** `made: null` marks an `a` that draws no element: its close is absorbed. */
+  stack: { name: string; made: HTMLElement | null; pick?: Pick }[];
+};
+
+/** A scope of its own: nothing is open yet. */
+const scope = (): Scope => ({ stack: [] });
+
+/** The node a piece is drawn into: the deepest open element, or `parent`. */
+function into(scope: Scope, parent: Node): Node {
+  return scope.stack.findLast((one) => one.made)?.made ?? parent;
+}
+
+/** A heading drawn from HTML gets its anchor once closed, or the list ends. */
+function anchorHeading(page: Page, made: HTMLElement): void {
+  made.tabIndex = -1;
+  made.id = `md-${page.side}-${page.slugger(made.textContent ?? "")}`;
+}
+
+/**
+ * The one element a tag names, with only the attributes this project allows:
+ * `align` as a class, `width`/`height` on a table cell, `open` on details,
+ * `title` anywhere listed. Nothing else is ever set: no style, no id, no class
+ * from the file. It is made, not parsed, and `make` still throws `FULL`.
+ */
+function element(
+  page: Page,
+  scope: Scope,
+  parent: Node,
+  name: string,
+  attrs: Record<string, string>,
+): HTMLElement {
+  const made = make(
+    page,
+    name as keyof HTMLElementTagNameMap,
+    into(scope, parent),
+  );
+  const align = attrs.align;
+  if (align !== undefined) made.classList.add(`md-${align}`);
+  const sized = name === "table" || name === "td" || name === "th";
+  if (sized && attrs.width !== undefined)
+    made.setAttribute("width", attrs.width);
+  if (sized && attrs.height !== undefined)
+    made.setAttribute("height", attrs.height);
+  if (name === "details" && attrs.open !== undefined) {
+    made.setAttribute("open", "");
+  }
+  if (attrs.title !== undefined) made.title = attrs.title;
+  return made;
+}
+
+/** The innermost open `picture` of this scope, if any. */
+function openPicture(scope: Scope): Scope["stack"][number] | undefined {
+  return scope.stack.findLast((one) => one.pick !== undefined);
+}
+
+/**
+ * A drawn `<source>` inside an open `<picture>`: its own picture record, so
+ * that `loadPictures` and `standIns` apply the same rules as an `img` does.
+ * The holder's class is what the scheme shows; the alt and the size wait for
+ * the `img` that follows. A source outside a picture, or one after the first
+ * of its scheme, is ignored.
+ */
+function sourceElement(
+  page: Page,
+  scope: Scope,
+  attrs: Record<string, string>,
+): void {
+  const picture = openPicture(scope);
+  if (!picture?.made || !picture.pick) return;
+  const dark = attrs.media === "(prefers-color-scheme: dark)";
+  const scheme = dark ? "dark" : "light";
+  if (picture.pick[scheme]) return;
+  picture.pick[scheme] = true;
+  const holder = make(
+    page,
+    "span",
+    picture.made,
+    `md-picture md-src${dark ? " md-src-dark" : " md-src-light"}`,
+  );
+  const record: Picture = {
+    holder,
+    href: attrs.srcset ?? "",
+    alt: "",
+    title: "",
+  };
+  page.pictures.push(record);
+  picture.pick.pending.push(record);
+  picture.made.classList.add(dark ? "md-has-dark" : "md-has-light");
+}
+
+/**
+ * A drawn `<img>`: the same picture record a Markdown image makes, so that
+ * `loadPictures` and `standIns` apply the same rules. Inside an open
+ * `picture` it is the fallback its sources stand in for, and its alt and size
+ * are what the picture's sources take. One with no `src` shows its alt text
+ * only, and never asks for anything.
+ */
+function pictureElement(
+  page: Page,
+  scope: Scope,
+  parent: Node,
+  attrs: Record<string, string>,
+): void {
+  const picture = openPicture(scope);
+  const holder = make(
+    page,
+    "span",
+    into(scope, parent),
+    picture ? "md-picture md-fallback" : "md-picture",
+  );
+  const align = attrs.align;
+  if (align !== undefined) holder.classList.add(`md-${align}`);
+  if (picture?.pick) {
+    for (const one of picture.pick.pending) {
+      one.alt = attrs.alt ?? "";
+      one.title = attrs.title ?? "";
+      if (align !== undefined) one.holder.classList.add(`md-${align}`);
+      one.width = attrs.width;
+      one.height = attrs.height;
+    }
+  }
+  const src = attrs.src;
+  if (src === undefined) {
+    // An `img` with no address shows its alt text only, and asks for nothing.
+    holder.textContent = attrs.alt ?? "";
+    return;
+  }
+  page.pictures.push({
+    holder,
+    href: src,
+    alt: attrs.alt ?? "",
+    title: attrs.title ?? "",
+    width: attrs.width,
+    height: attrs.height,
+  });
+}
+
+/**
+ * The pieces of one HTML token, drawn into `parent` with the scope's stack.
+ * The file is hostile: nothing here lets the browser parse it. Elements are
+ * made one by one with only the attributes `element` names, and a tag that
+ * would nest deeper than `MAX_DEPTH`, counting the Markdown depth and the
+ * stack, is shown as literal text instead.
+ */
+function drawHtml(
+  page: Page,
+  scope: Scope,
+  parent: Node,
+  html: string,
+  block: boolean,
+  depth: number,
+): void {
+  const pieces = htmlTokens(html);
+  // No open or close piece: keep today's behaviour exactly.
+  if (
+    !pieces.some((piece) => piece.kind === "open" || piece.kind === "close")
+  ) {
+    // Inside an element that is still open, it stays inside it.
+    rawHtml(page, into(scope, parent), html, block);
+    return;
+  }
+  // Literal pieces that follow each other share one holder; one that comes
+  // after an element gets its own, so that the order stays that of the file.
+  let holder: HTMLElement | null = null;
+  const literal = (value: string): void => {
+    if (!value) return;
+    const target = into(scope, parent);
+    if (holder === null || target.lastChild !== holder) {
+      const tag = block && scope.stack.length === 0 ? "div" : "span";
+      holder = make(page, tag, target, "md-html");
+    }
+    text(holder, value);
+  };
+  for (const piece of pieces) {
+    switch (piece.kind) {
+      case "text":
+        // Normal text: its references are decoded, its whitespace stays.
+        text(into(scope, parent), decodeEntities(piece.value));
+        break;
+      case "literal":
+        literal(piece.value);
+        break;
+      case "close": {
+        // The nearest open element of that name closes, with those inside.
+        const at = scope.stack.findLastIndex((one) => one.name === piece.name);
+        if (at < 0) {
+          // Nothing open of that name: shown as literal text.
+          literal(piece.raw);
+          break;
+        }
+        for (const one of scope.stack.splice(at)) {
+          if (one.made && HEADINGS.has(one.name)) anchorHeading(page, one.made);
+        }
+        break;
+      }
+      case "open": {
+        const { name, attrs } = piece;
+        if (VOID.has(name)) {
+          if (name === "img") {
+            pictureElement(page, scope, parent, attrs);
+          } else if (name === "source") {
+            sourceElement(page, scope, attrs);
+          } else {
+            make(
+              page,
+              name as keyof HTMLElementTagNameMap,
+              into(scope, parent),
+            );
+          }
+          break;
+        }
+        if (depth + scope.stack.length + 1 > MAX_DEPTH) {
+          // It would make the nesting deeper than MAX_DEPTH, counting the
+          // Markdown depth and the stack: shown as text.
+          literal(piece.raw);
+          break;
+        }
+        if (name === "a") {
+          if (scope.stack.some((one) => one.name === "a")) {
+            // An `a` inside an open `a` is text; its close is absorbed.
+            literal(piece.raw);
+            scope.stack.push({ name, made: null });
+            break;
+          }
+          const href = attrs.href;
+          const made =
+            href === undefined
+              ? null
+              : anchor(
+                  page,
+                  into(scope, parent),
+                  href,
+                  attrs.title ?? "",
+                  [],
+                  depth,
+                );
+          if (made === null) {
+            // No address, or one that leads nowhere: no element, but its
+            // closing tag is still absorbed.
+            scope.stack.push({ name, made: null });
+            break;
+          }
+          scope.stack.push({ name, made });
+          break;
+        }
+        if (name === "picture") {
+          scope.stack.push({
+            name,
+            made: element(page, scope, parent, name, attrs),
+            pick: { dark: false, light: false, pending: [] },
+          });
+          break;
+        }
+        scope.stack.push({
+          name,
+          made: element(page, scope, parent, name, attrs),
+        });
+        break;
+      }
+    }
+  }
+}
+
 /** A link with no `href`: the page's address never changes. */
 function control(
   link: HTMLAnchorElement,
@@ -150,19 +441,23 @@ function goToHeading(page: Page, from: HTMLElement, name: string): void {
   found.focus({ preventScroll: true });
 }
 
-function link(
+/**
+ * Draws one `<a>` from what its reference says; Markdown and drawn HTML links
+ * go through the same code. `kind: "none"`, or no address at all, makes no
+ * element: its text stands where it stands, and a drawn close is absorbed.
+ */
+function anchor(
   page: Page,
   parent: Node,
-  token: Tokens.Link & { autolink?: boolean },
+  href: string,
+  title: string,
+  tokens: readonly Token[],
   depth: number,
-): void {
-  // An address written bare has no character references in it.
-  const href = token.autolink ? token.href : decodeEntities(token.href);
-  const title = token.title ? decodeEntities(token.title) : "";
+): HTMLElement | null {
   const target = classify(href, page.from);
   if (target.kind === "none") {
-    inline(page, parent, token.tokens, depth);
-    return;
+    inline(page, parent, tokens, depth);
+    return null;
   }
   const made = make(page, "a", parent);
   if (title) made.title = title;
@@ -183,7 +478,20 @@ function link(
     });
     page.links.push({ link: made, path, title });
   }
-  inline(page, made, token.tokens, depth);
+  inline(page, made, tokens, depth);
+  return made;
+}
+
+function link(
+  page: Page,
+  parent: Node,
+  token: Tokens.Link & { autolink?: boolean },
+  depth: number,
+): void {
+  // An address written bare has no character references in it.
+  const href = token.autolink ? token.href : decodeEntities(token.href);
+  const title = token.title ? decodeEntities(token.title) : "";
+  anchor(page, parent, href, title, token.tokens, depth);
 }
 
 /** Says which links lead to a listed file, as the list is now. */
@@ -212,7 +520,11 @@ function inline(
   tokens: readonly Token[],
   depth: number,
 ): void {
-  for (const token of tokens) draw(page, parent, token, depth + 1);
+  // One token list, one stack: an HTML token's element stays the parent of
+  // the Markdown tokens that follow, until it closes or this list ends.
+  const own = scope();
+  for (const token of tokens) draw(page, parent, token, depth + 1, own);
+  closeScope(page, own);
 }
 
 function list(
@@ -288,15 +600,26 @@ function drawable(page: Page, parent: Node, pre: Node, source: string): void {
   parent.appendChild(diagramBlock(source, title, pre as HTMLElement));
 }
 
-function draw(page: Page, parent: Node, token: Token, depth: number): void {
-  if (depth > MAX_DEPTH) {
-    text(parent, token.raw);
-    return;
-  }
+function draw(
+  page: Page,
+  parent: Node,
+  token: Token,
+  depth: number,
+  own: Scope,
+): void {
   const it = token as Tokens.Generic;
   const children = it.tokens ?? [];
+  // The token stands in the deepest open element of this token list, so that
+  // an element an HTML token opened stays the parent of what follows.
+  const where = into(own, parent);
+  // What HTML tags hold open around this token counts too.
+  const deep = depth + own.stack.filter((one) => one.made).length;
+  if (deep > MAX_DEPTH) {
+    text(where, token.raw);
+    return;
+  }
   const wrap = (tag: keyof HTMLElementTagNameMap) =>
-    inline(page, make(page, tag, parent), children, depth);
+    inline(page, make(page, tag, where), children, deep);
   switch (token.type) {
     case "space":
     case "def":
@@ -305,10 +628,10 @@ function draw(page: Page, parent: Node, token: Token, depth: number): void {
       const made = make(
         page,
         `h${(token as Tokens.Heading).depth}` as "h1",
-        parent,
+        where,
       );
       made.tabIndex = -1;
-      inline(page, made, children, depth);
+      inline(page, made, children, deep);
       made.id = `md-${page.side}-${page.slugger(made.textContent ?? "")}`;
       return;
     }
@@ -328,38 +651,39 @@ function draw(page: Page, parent: Node, token: Token, depth: number): void {
       wrap("del");
       return;
     case "br":
-      make(page, "br", parent);
+      make(page, "br", where);
       return;
     case "hr":
-      make(page, "hr", parent);
+      make(page, "hr", where);
       return;
     case "list":
-      list(page, parent, token as Tokens.List, depth);
+      list(page, where, token as Tokens.List, deep);
       return;
     case "table":
-      table(page, parent, token as Tokens.Table, depth);
+      table(page, where, token as Tokens.Table, deep);
       return;
     case "code":
-      codeBlock(page, parent, token as Tokens.Code);
+      codeBlock(page, where, token as Tokens.Code);
       return;
     case "codespan":
-      make(page, "code", parent).textContent = it.text as string;
+      make(page, "code", where).textContent = it.text as string;
       return;
     case "checkbox": {
-      const box = make(page, "input", parent);
+      const box = make(page, "input", where);
       box.type = "checkbox";
       box.disabled = true;
       box.checked = it.checked === true;
       return;
     }
     case "html":
-      rawHtml(page, parent, it.text as string, it.block === true);
+      // Not `where`: a piece may close that element and draw what follows.
+      drawHtml(page, own, parent, it.text as string, it.block === true, depth);
       return;
     case "link":
-      link(page, parent, token as Tokens.Link, depth);
+      link(page, where, token as Tokens.Link, deep);
       return;
     case "image": {
-      const holder = make(page, "span", parent, "md-picture");
+      const holder = make(page, "span", where, "md-picture");
       page.pictures.push({
         holder,
         href: decodeEntities(it.href as string),
@@ -369,14 +693,14 @@ function draw(page: Page, parent: Node, token: Token, depth: number): void {
       return;
     }
     case "escape":
-      text(parent, it.text as string);
+      text(where, it.text as string);
       return;
     default:
       // Text, which may hold more tokens, and anything unknown: as text.
-      if (it.tokens) inline(page, parent, children, depth);
+      if (it.tokens) inline(page, where, children, deep);
       else {
         const value = (it.text as string | undefined) ?? token.raw;
-        text(parent, it.escaped === true ? value : decodeEntities(value));
+        text(where, it.escaped === true ? value : decodeEntities(value));
       }
   }
 }
@@ -469,6 +793,12 @@ export async function loadPictures(
       if (signal.aborted) return;
       copy.alt = picture.alt;
       if (picture.title) copy.title = picture.title;
+      if (picture.width !== undefined) {
+        copy.setAttribute("width", picture.width);
+      }
+      if (picture.height !== undefined) {
+        copy.setAttribute("height", picture.height);
+      }
       picture.holder.replaceChildren(copy);
     } catch (error) {
       if (WHOLE.includes(failureOf(error).kind)) throw error;
@@ -498,13 +828,24 @@ export function createPage(
   };
 }
 
+/** The token list ended: what is open keeps its place; headings get anchors. */
+function closeScope(page: Page, own: Scope): void {
+  for (const one of own.stack.splice(0)) {
+    if (one.made && HEADINGS.has(one.name)) anchorHeading(page, one.made);
+  }
+}
+
 /** Draws lexed tokens into `parent`. It throws `FULL`. */
 export function writeTokens(
   page: Page,
   parent: Node,
   tokens: readonly Token[],
 ): void {
-  for (const token of tokens) draw(page, parent, token, 0);
+  // One token list, one stack: an element an HTML token opened stays the
+  // parent of the tokens that follow, until it closes or this list ends.
+  const own = scope();
+  for (const token of tokens) draw(page, parent, token, 0, own);
+  closeScope(page, own);
 }
 
 /** Says which links lead somewhere, and what stands where a picture will be. */

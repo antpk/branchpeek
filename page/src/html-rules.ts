@@ -36,12 +36,16 @@ export type Have = {
   pictures: { id: number; url: string | null }[];
   styles: Styled[];
 };
+/** Move the frame to a share of its scroll range. */
+export type Follow = { type: "follow"; share: number };
+/** What the page sends the frame. */
+export type ToFrame = Draw | Theme | Have | Follow;
 export type FromFrame =
   | Want
   | { type: "failed" }
   | { type: "ok"; height: number }
   | { type: "link"; href: string }
-  | ({ type: "scroll" } & Place)
+  | ({ type: "scroll" } & Place & { lead: number | null })
   | { type: "key"; key: string };
 
 type Fields = Record<string, unknown>;
@@ -82,6 +86,16 @@ function place(data: unknown): Place | null {
     : null;
 }
 
+/** A share of the scroll range, or null when it is out of range. */
+function inShare(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : null;
+}
+
 export function readDraw(data: unknown): Draw | null {
   const { type, html, mode, dark, scroll } = fields(data) ?? {};
   const at = place(scroll);
@@ -90,6 +104,12 @@ export function readDraw(data: unknown): Draw | null {
     return null;
   }
   return { type, html, mode, dark, scroll: at };
+}
+
+export function readFollow(data: unknown): Follow | null {
+  const { type, share } = fields(data) ?? {};
+  const where = inShare(share);
+  return type === "follow" && where !== null ? { type, share: where } : null;
 }
 
 export function readTheme(data: unknown): Theme | null {
@@ -139,7 +159,13 @@ export function readFromFrame(data: unknown): FromFrame | null {
         : null;
     case "scroll": {
       const at = place(message);
-      return at ? { type: "scroll", ...at } : null;
+      if (!at) return null;
+      const { lead } = message;
+      if (lead === undefined || lead === null) {
+        return { type: "scroll", ...at, lead: null };
+      }
+      const where = inShare(lead);
+      return where !== null ? { type: "scroll", ...at, lead: where } : null;
     }
     case "key":
       return typeof message.key === "string" && isPageKey(message.key)
@@ -168,6 +194,40 @@ export function createSteady(): (now: number, width: number) => boolean {
     if (times.length >= LOOP_CHANGES) return false;
     times.push(now);
     return true;
+  };
+}
+
+/** The share of the scroll range that `top` pixels are, or null without one. */
+export function shareOf(top: number, max: number): number | null {
+  if (max <= 0) return null;
+  return Math.min(1, Math.max(0, top / max));
+}
+
+/**
+ * The position the page last told the frame to take. A report from there is
+ * the frame's own echo, not a move of the reader. With scroll anchoring off, a
+ * change of the layout moves a view in one way only: it is clamped to the new
+ * end, `max`. Any other move is the reader's.
+ */
+export function createHold(): {
+  hold(y: number): void;
+  leads(y: number, max: number): boolean;
+} {
+  let held: number | null = null;
+  return {
+    hold(y) {
+      held = y;
+    },
+    leads(y, max) {
+      if (held === null) return true;
+      if (Math.abs(y - held) <= 1) return false;
+      if (y < held && y >= max - 1) {
+        held = y;
+        return false;
+      }
+      held = null;
+      return true;
+    },
   };
 }
 

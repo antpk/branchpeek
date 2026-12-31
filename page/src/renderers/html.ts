@@ -83,6 +83,8 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
   const left = make("p", "html-left", LEFT_OUT);
   left.hidden = true;
   const sheet = make("div", "sheet html-sheet");
+  // It follows the other side by itself: see `rendered-view.ts`.
+  sheet.dataset.linked = "";
   node.append(bar, left, sheet);
 
   // The view keeps a drawing's place by its sheet's scroll position. Here it
@@ -139,6 +141,24 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
   let drawn: Framed | null = null;
   let failed = false;
 
+  // The other side's share, from its lead. Sent on as it came; a PDF lead is
+  // a page and a place, and this file's is a number: the wrong kind is ignored.
+  // Kept until this side leads, for a frame that is still being drawn.
+  let followed: number | null = null;
+  const pass = () => {
+    if (followed === null) return;
+    drawn?.frame.contentWindow?.postMessage(
+      { type: "follow", share: followed },
+      "*",
+    );
+  };
+  sheet.addEventListener("follow", (event) => {
+    const { detail } = event as CustomEvent;
+    if (typeof detail !== "number") return;
+    followed = detail;
+    pass();
+  });
+
   return {
     node,
     async load(newer, signal) {
@@ -168,9 +188,13 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
           resources,
           link: follow,
           key: (key) => press(sheet, key),
-          scrolled: ({ top, left }) => {
+          scrolled: ({ top, left, lead }) => {
             Object.assign(at, { top, left });
             sheet.dispatchEvent(new Event("scroll"));
+            if (lead !== null) {
+              followed = null;
+              sheet.dispatchEvent(new CustomEvent("lead", { detail: lead }));
+            }
           },
         },
         signal,
@@ -182,6 +206,7 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
       } else {
         drawn = made;
         left.hidden = !made.leftOut;
+        pass();
       }
     },
   };

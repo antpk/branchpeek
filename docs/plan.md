@@ -35,6 +35,7 @@ Status: agreed on 30 December 2026.
 | 4 | `tree-and-diff` | The page: tree, "Changes only" switch, side-by-side diff, comparison buttons | The owner can review a real branch with it |
 | 5 | `rendered-documents` | A Code / Rendered switch (Code is the default), old and new side by side, for Markdown (with project pictures and Mermaid diagrams), SVG and images, and CSV as a table | The owner can read a changed document, picture and table as they will look |
 | 6 | `rendered-pages` | The same switch for HTML, PDF and Jupyter notebooks. Scripts from the reviewed files never run, and nothing loads from the internet | Each shows old and new, and a test file with a script and an outside link runs and loads nothing |
+| 6b | `rendered-extras` | In the Rendered view, a small safe set of HTML inside Markdown is drawn, and the old and new side of an HTML page or PDF scroll together | A README with a logo and a centred heading looks as meant, anything outside the set stays visible as text, and moving one side moves the other |
 | 7 | `t3-button` | The T3 Code action, including when the code is on another machine; ready-built downloads and install guides (below) | From a second machine, one click opens the right branch: never an error page, never the previous branch |
 | 8 | `pr-view` | Finds the branch's PR through `gh` and compares it with its target | A PR shows the same files as GitHub |
 | 9 | `desktop-app` | The same page in its own window, connecting over SSH when the code is elsewhere | It opens a branch from a second machine |
