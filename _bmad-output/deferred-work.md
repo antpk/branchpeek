@@ -61,3 +61,6 @@
 - source_plan: `_bmad-output/plan-rendered-documents.md`
   summary: `server::state::tests::only_one_holds_the_lock` fails now and then.
   evidence: Seen twice in `npm run check` while building part 5; it passed on the next run. The test and its code are unchanged by part 5.
+- source_plan: `_bmad-output/plan-rendered-pages.md`
+  summary: HTML and PDF sides scroll each on its own, while Markdown and notebooks scroll together. Left for the owner to decide after trying it.
+  evidence: Each frame scrolls inside itself; the page does not link the two.

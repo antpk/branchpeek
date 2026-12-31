@@ -935,6 +935,8 @@ button[aria-disabled="true"] {
 .notebook pre.nb-text {
   max-height: 24rem;
   padding: 0.25rem 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .nb-bad {
@@ -1094,6 +1096,16 @@ button[aria-disabled="true"] {
 
 .ansi-bg-bright-white {
   background: light-dark(#ececef, #55555c);
+}
+
+/* A background is a tint, on which a grey word would be lost. */
+[class*="ansi-bg-"]:is(
+  .ansi-black,
+  .ansi-bright-black,
+  .ansi-white,
+  .ansi-bright-white
+) {
+  color: CanvasText;
 }
 
 /* The same gutter for all, so that the headings stand over the columns. */
