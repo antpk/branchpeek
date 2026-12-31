@@ -168,6 +168,29 @@ Status: in-progress
 
 ## Review Triage Log
 
+### Pass 1: Gemini Helium, lenses blind-hunter, edge-case-hunter, verification-gap
+
+Verdicts: 0 high, 6 medium, 8 low, 6 false (reports of one thing from several lenses count once). Intent-alignment was not asked for. All patches were applied in this session.
+
+| Finding | Verdict, route | Evidence or action |
+|---|---|---|
+| A second `<script>` closes a raw-content element early (all three) | medium, patch | `closeOf` made the `/` optional. It is required now; tokenizer test. |
+| A literal-only token inside an open element is drawn outside it (blind, edge) | medium, patch | The early `rawHtml` return took the base parent. It takes the deepest open element; browser test. |
+| A fresh follow is dropped when nothing is held (blind, edge ×3) | medium, patch | `apply` read an unheld place as the reader's move. Both frames hold before applying. No test drives the race. |
+| `title` on an HTML `<a>` is dropped (all three) | low, patch | Added to the allow list; tests. |
+| Scroll across during picture decode is overwritten (edge) | low, patch | `restore` checks `scrollX` again. |
+| A picture's `<source>` misses `title` and `align` (blind) | low, patch | Copied from the `img`. |
+| Hidden HTML frame runs `apply` (edge) | low, patch | Size check added. |
+| Comment says an early follow waits for the draw (edge) | low, patch | Comment corrected. The page sends a follow only to a drawn frame. |
+| Raw HTML `<a>`, outer close, and flat `MAX_ELEMENTS` untested (verification-gap) | medium ×3, patch | Browser cases added. |
+| Other missing cases: single quotes, `details open`, table sizes, unified HTML switch (blind) | low, reject | Single quotes and `open` are tokenizer-tested; the rest is direct code. |
+| Scroll while hidden drops the target (blind, edge ×2) | false | A hidden frame's sizes differ from the held ones, so `leads` answers false and keeps the target. |
+| A lead from an unknown sheet reaches every box (blind, edge) | false | The listener is on the area, so events come from its boxes' sheets only. |
+| PDF `follow` does not check `detail` (blind) | false | Only our PDF sheet sends it, with a validated spot; both sides of a file use one renderer. |
+| Unquoted `src=a.png/` keeps the slash; `'` allowed in a name (blind) | false | A browser reads them the same way. |
+| A second `img` in one `picture` overwrites metadata (blind) | false | Invalid HTML; each `img` still has its own alt and size. |
+
+
 ## Design Notes
 
 **Allowed:** `p div h1-h6 br hr a img picture source details summary sub sup kbd b strong i em del s code blockquote ul ol li table thead tbody tfoot tr th td`. Attributes: `align` (left/center/right, as a class), `width`/`height` (1-4 digits, optional `%`), `alt`, `title`, `src`, `href`, `open` on details, `media` and `srcset` on source (only `(prefers-color-scheme: dark|light)` and one address). Text between drawn tags is decoded and drawn normally; a block with no allowed tag looks as now. `source` is picked with CSS, since the colour scheme follows the system.
