@@ -39,6 +39,7 @@ npm ci --ignore-scripts  # install; keep install scripts off
 npm run check            # everything CI runs; starts with node scripts/scan.ts
 npm run build:page       # build the page; needed before cargo and npm test
 npm test                 # Node tests in test/
+npm run test:browser     # real-browser tests in test/browser/; needs a release build
 cargo test --locked      # Rust tests in tests/
 npm run types            # TypeScript type check
 npm run lint             # Biome, check only
@@ -48,6 +49,7 @@ npm run format           # Biome, rewrites files
 - On a fresh checkout, run `npm run build:page` before any cargo build, clippy or test: `src/lib.rs` embeds `page/dist/` at compile time.
 - Rebuild the page after editing `page/`, or cargo embeds the old one.
 - The first scan downloads gitleaks, so it needs the network.
+- The browser tests run `target/release/branchpeek` as it was last built: after a change, `npm run build:page && cargo build --release --locked` first. Their first run downloads the pinned `chrome-headless-shell` (`scripts/browser.ts`); `BRANCHPEEK_BROWSER=<path>` uses another. `test/browser/devtools.ts` can also set width and colour scheme and take screenshots.
 
 ## The server and command
 
