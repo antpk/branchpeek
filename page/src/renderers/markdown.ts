@@ -612,12 +612,14 @@ function draw(
   // The token stands in the deepest open element of this token list, so that
   // an element an HTML token opened stays the parent of what follows.
   const where = into(own, parent);
-  if (depth > MAX_DEPTH) {
+  // What HTML tags hold open around this token counts too.
+  const deep = depth + own.stack.filter((one) => one.made).length;
+  if (deep > MAX_DEPTH) {
     text(where, token.raw);
     return;
   }
   const wrap = (tag: keyof HTMLElementTagNameMap) =>
-    inline(page, make(page, tag, where), children, depth);
+    inline(page, make(page, tag, where), children, deep);
   switch (token.type) {
     case "space":
     case "def":
@@ -629,7 +631,7 @@ function draw(
         where,
       );
       made.tabIndex = -1;
-      inline(page, made, children, depth);
+      inline(page, made, children, deep);
       made.id = `md-${page.side}-${page.slugger(made.textContent ?? "")}`;
       return;
     }
@@ -655,10 +657,10 @@ function draw(
       make(page, "hr", where);
       return;
     case "list":
-      list(page, where, token as Tokens.List, depth);
+      list(page, where, token as Tokens.List, deep);
       return;
     case "table":
-      table(page, where, token as Tokens.Table, depth);
+      table(page, where, token as Tokens.Table, deep);
       return;
     case "code":
       codeBlock(page, where, token as Tokens.Code);
@@ -678,7 +680,7 @@ function draw(
       drawHtml(page, own, parent, it.text as string, it.block === true, depth);
       return;
     case "link":
-      link(page, where, token as Tokens.Link, depth);
+      link(page, where, token as Tokens.Link, deep);
       return;
     case "image": {
       const holder = make(page, "span", where, "md-picture");
@@ -695,7 +697,7 @@ function draw(
       return;
     default:
       // Text, which may hold more tokens, and anything unknown: as text.
-      if (it.tokens) inline(page, where, children, depth);
+      if (it.tokens) inline(page, where, children, deep);
       else {
         const value = (it.text as string | undefined) ?? token.raw;
         text(where, it.escaped === true ? value : decodeEntities(value));

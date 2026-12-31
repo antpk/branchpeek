@@ -80,9 +80,8 @@ let pending: Place | null = null;
 let target: Spot | null = null;
 /** The place the page last set, so that its echo does not lead. */
 const hold = createHold();
-/** The sizes a place belongs to: a move across a change of them is no lead. */
-const layout = () =>
-  `${document.documentElement.scrollHeight} ${innerWidth} ${innerHeight}`;
+/** How far the document scrolls. */
+const max = () => document.documentElement.scrollHeight - innerHeight;
 
 /** A page box's place in the document: its top and its height. */
 function box(index: number): { top: number; height: number } {
@@ -95,13 +94,13 @@ function apply(): void {
   if (!target || !pdf || document.documentElement.clientWidth === 0) return;
   // The reader moved the view away from the place the page last put it: the
   // target is done, and putting the view back would hide that move.
-  if (hold.leads(scrollY, layout())) {
+  if (hold.leads(scrollY, max())) {
     target = null;
     return;
   }
   const to = topOf(target, pages.length, box);
   scrollTo({ top: to, left: scrollX, behavior: "instant" });
-  hold.hold(scrollY, layout());
+  hold.hold(scrollY);
 }
 
 /** The page in the middle of the view, among those near it. */
@@ -182,7 +181,7 @@ async function draw(): Promise<void> {
 function settle(): void {
   if (!pending || !pdf || document.documentElement.clientWidth === 0) return;
   scrollTo(pending.left, pending.top);
-  hold.hold(scrollY, layout());
+  hold.hold(scrollY);
   pending = null;
 }
 
@@ -249,7 +248,7 @@ addEventListener("message", (event) => {
     target = { page: message.page, at: message.at };
     // A new follow overrides what this side has not reported yet. Without a
     // held place, `apply` would take where the view is for the reader's move.
-    hold.hold(scrollY, layout());
+    hold.hold(scrollY);
     apply();
     return;
   }
@@ -274,7 +273,7 @@ function rest(): void {
   if (document.documentElement.clientWidth === 0) return;
   settle();
   if (target) apply();
-  else hold.hold(scrollY, layout());
+  else hold.hold(scrollY);
 }
 addEventListener("resize", () => {
   rest();
@@ -296,7 +295,7 @@ addEventListener("scroll", () => {
   // The reader moved: the target is done. Seen here and now, so a page that
   // is still being drawn cannot put the view back at the target and keep it
   // alive past the move that ended it.
-  if (target !== null && hold.leads(scrollY, layout())) target = null;
+  if (target !== null && hold.leads(scrollY, max())) target = null;
   if (waiting) return;
   waiting = true;
   // One report per frame, from the place at the end of it, so the last one
@@ -306,13 +305,13 @@ addEventListener("scroll", () => {
     // A frame with no size has no view of its own: its place is the one the
     // page gives it, and its scroll event is the landing, not the reader.
     const sized = document.documentElement.clientWidth > 0;
-    const isLead = sized && pages.length > 0 && hold.leads(scrollY, layout());
+    const isLead = sized && pages.length > 0 && hold.leads(scrollY, max());
     const lead = isLead ? spotOf(scrollY, pages.length, box) : null;
     // The reader moved: the target is done, and the place they moved to is
     // now the place at rest, so the next report from it is an echo.
     if (lead !== null) {
       target = null;
-      hold.hold(scrollY, layout());
+      hold.hold(scrollY);
     }
     reply({ type: "scroll", top: scrollY, left: scrollX, lead });
   });

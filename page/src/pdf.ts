@@ -89,9 +89,15 @@ export function pdfView(title: string): {
   const send = (message: ToFrame, transfer: Transferable[] = []) =>
     frame?.contentWindow?.postMessage(message, "*", transfer);
   // The other side's place, from its lead. Sent on as it came.
+  // Kept until this side leads, for a frame that is still loading.
+  let followed: Spot | null = null;
+  const pass = () => {
+    if (followed) send({ type: "follow", ...followed });
+  };
   sheet.addEventListener("follow", (event) => {
     const { detail } = event as CustomEvent<Spot>;
-    send({ type: "follow", page: detail.page, at: detail.at });
+    followed = { page: detail.page, at: detail.at };
+    pass();
   });
   for (const side of ["top", "left"] as const) {
     Object.defineProperty(sheet, side === "top" ? "scrollTop" : "scrollLeft", {
@@ -143,6 +149,7 @@ export function pdfView(title: string): {
               at = { top: message.top, left: message.left };
               sheet.dispatchEvent(new Event("scroll"));
               if (message.lead !== null) {
+                followed = null;
                 sheet.dispatchEvent(
                   new CustomEvent("lead", { detail: message.lead }),
                 );
@@ -155,6 +162,7 @@ export function pdfView(title: string): {
             }
           });
           send({ type: "open", bytes, scroll: at }, [bytes]);
+          pass();
         },
         { once: true },
       );

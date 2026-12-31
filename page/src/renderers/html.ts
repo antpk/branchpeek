@@ -143,13 +143,20 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
 
   // The other side's share, from its lead. Sent on as it came; a PDF lead is
   // a page and a place, and this file's is a number: the wrong kind is ignored.
+  // Kept until this side leads, for a frame that is still being drawn.
+  let followed: number | null = null;
+  const pass = () => {
+    if (followed === null) return;
+    drawn?.frame.contentWindow?.postMessage(
+      { type: "follow", share: followed },
+      "*",
+    );
+  };
   sheet.addEventListener("follow", (event) => {
     const { detail } = event as CustomEvent;
     if (typeof detail !== "number") return;
-    drawn?.frame.contentWindow?.postMessage(
-      { type: "follow", share: detail },
-      "*",
-    );
+    followed = detail;
+    pass();
   });
 
   return {
@@ -185,6 +192,7 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
             Object.assign(at, { top, left });
             sheet.dispatchEvent(new Event("scroll"));
             if (lead !== null) {
+              followed = null;
               sheet.dispatchEvent(new CustomEvent("lead", { detail: lead }));
             }
           },
@@ -198,6 +206,7 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
       } else {
         drawn = made;
         left.hidden = !made.leftOut;
+        pass();
       }
     },
   };

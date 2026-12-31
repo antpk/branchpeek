@@ -3,7 +3,7 @@ title: 'Part 6b: safe HTML in Markdown, and framed sides scroll together'
 type: feature
 ticket: ''
 created: '2026-12-31'
-status: in-review
+status: done
 baseline_revision: 'a2ea1932fc8f59324b6431f6ff536eabfef1b129'
 route: full
 route_source: auto
@@ -67,7 +67,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - [x] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
 - [x] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
 - [x] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
-- [ ] `test/browser/extras.browser.ts` -- real-browser checks; measure smoothness on a large made-up PDF; screenshots
+- [x] `test/browser/extras.browser.ts` -- real-browser checks; measure smoothness on a large made-up PDF; screenshots
 
 **Acceptance Criteria:**
 - WHEN a Markdown file holds any HTML, the system shall load nothing from outside and run no script.
@@ -191,13 +191,27 @@ Verdicts: 0 high, 6 medium, 8 low, 6 false (reports of one thing from several le
 | A second `img` in one `picture` overwrites metadata (blind) | false | Invalid HTML; each `img` still has its own alt and size. |
 
 
+### Pass 2: Qwen (local), the same three lenses, on the fixed branch
+
+Verdicts: 0 high, 2 medium, 1 low patched, 4 false or rejected. All patches were applied in this session.
+
+| Finding | Verdict, route | Evidence or action |
+|---|---|---|
+| A reader's scroll that comes with a layout change (picture decode, a PDF page changing shape) is taken for layout, and the view is pulled back | medium, patch | The hold rule compared layout sizes. It now treats only a clamp at the new end as layout; anchoring is off in both frames; unit test. No browser test drives the timing. |
+| A follow sent before the other frame has drawn is lost | medium, patch | The page keeps the last follow until that side leads and sends it once the frame is there. No test drives the timing. |
+| Nesting across token lists passes `MAX_DEPTH` | low, patch | Open HTML elements now count in the depth passed down. |
+| A misplaced or invalid `<source>` shows nothing | low, reject | It holds no text, and a browser shows nothing for it either. |
+| The scroll report waits in a hidden frame | low, reject | A frame with no size has no place of its own to report. |
+| PDF `follow` listener does not check `detail` | false | As in pass 1. |
+| `restore` moves linked sheets | false | Intended: it puts each side back at its own place. |
+
 ## Design Notes
 
 **Allowed:** `p div h1-h6 br hr a img picture source details summary sub sup kbd b strong i em del s code blockquote ul ol li table thead tbody tfoot tr th td`. Attributes: `align` (left/center/right, as a class), `width`/`height` (1-4 digits, optional `%`), `alt`, `title`, `src`, `href`, `open` on details, `media` and `srcset` on source (only `(prefers-color-scheme: dark|light)` and one address). Text between drawn tags is decoded and drawn normally; a block with no allowed tag looks as now. `source` is picked with CSS, since the colour scheme follows the system.
 
 **Scopes:** a tag opened in one token list (the document, a quote, a list item, an inline run) is closed there. A close tag that matches nothing open in that scope shows as text.
 
-**Echo:** no timers. A frame keeps the position the page last set (read back after an instant `scrollTo`); a report at that position carries no `lead`, so the page never passes it on. Any other position is the reader's. A chase would need two follows in a row, and a followed frame never leads. A follow that arrives while a side is hidden is applied when it gets a size; the pixel copy on a side switch skips linked sheets. The PDF frame turns scroll anchoring off and applies the follow again when a page changes shape.
+**Echo:** no timers. A frame keeps the position the page last set (read back after an instant `scrollTo`); a report at that position carries no `lead`, so the page never passes it on. Scroll anchoring is off in both frames, so a change of the layout moves a view only by clamping it at the new end, which is not a lead either; any other position is the reader's. A followed frame never leads, so two sides cannot chase. A follow that arrives while a side is hidden is applied when it gets a size, and the page sends the last one again to a frame that was still being drawn. The pixel copy on a side switch skips linked sheets.
 
 **Shorter side:** by page, it rests at its end while the other goes on; by share, the ends always meet.
 

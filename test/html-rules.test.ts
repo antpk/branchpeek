@@ -122,17 +122,19 @@ test("a follow is a share of the scroll range, and nothing else is", () => {
 
 test("a hold marks the frame's own reports", () => {
   const hold = createHold();
-  assert.ok(hold.leads(10, "a"), "nothing held");
-  hold.hold(10, "a");
-  assert.ok(!hold.leads(10, "a"), "the held place");
-  assert.ok(!hold.leads(11, "a"), "within a pixel");
-  assert.ok(!hold.leads(9, "a"), "within a pixel");
-  assert.ok(hold.leads(11.5, "a"), "more than a pixel away");
-  assert.ok(hold.leads(0, "a"), "the held place is forgotten");
-  hold.hold(50, "a");
-  assert.ok(!hold.leads(20, "b"), "moved by a change of sizes");
-  assert.ok(!hold.leads(20, "b"), "that place is now the held one");
-  assert.ok(hold.leads(30, "b"), "the reader, after it");
+  assert.ok(hold.leads(10, 100), "nothing held");
+  hold.hold(10);
+  assert.ok(!hold.leads(10, 100), "the held place");
+  assert.ok(!hold.leads(11, 100), "within a pixel");
+  assert.ok(!hold.leads(9, 100), "within a pixel");
+  assert.ok(hold.leads(11.5, 100), "more than a pixel away");
+  assert.ok(hold.leads(0, 100), "the held place is forgotten");
+  hold.hold(90);
+  assert.ok(!hold.leads(40, 40), "clamped to a new, nearer end");
+  assert.ok(!hold.leads(40, 80), "that place is now the held one");
+  assert.ok(hold.leads(20, 80), "the reader, back from there");
+  hold.hold(50);
+  assert.ok(hold.leads(70, 200), "the reader, while the page grew");
 });
 
 test("what could run, load or lead away is left out", () => {

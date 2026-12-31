@@ -136,8 +136,6 @@ const hold = createHold();
 
 /** The element that fills the frame: the file's root once it is in. */
 const filling = () => rootOf(own);
-/** The sizes a share belongs to: a move across a change of them is no lead. */
-const layout = () => `${filling().scrollHeight} ${innerWidth} ${innerHeight}`;
 /** How far the document scrolls; a share of it is the target. */
 const max = () => filling().scrollHeight - innerHeight;
 
@@ -150,7 +148,7 @@ listen(window, "message", (event: MessageEvent) => {
       target = follow.share;
       // A new follow overrides what this side has not reported yet. Without a
       // held place, `apply` would take where the view is for the reader's move.
-      hold.hold(scrollY, layout());
+      hold.hold(scrollY);
       apply();
     }
     return;
@@ -405,19 +403,26 @@ function apply(): void {
   if (span <= 0) return;
   // The reader moved the view away from the place the page last put it: the
   // target is done, and putting the view back would hide that move.
-  if (hold.leads(scrollY, layout())) {
+  if (hold.leads(scrollY, max())) {
     target = null;
     return;
   }
   // The file's CSS may ask for a smooth scroll: the place is set at once.
   scrollTo({ top: target * span, left: scrollX, behavior: "instant" });
-  hold.hold(scrollY, layout());
+  hold.hold(scrollY);
 }
 
 /** Goes back to where the reader was, again once the pictures have a size. */
 function restore({ scroll: { top, left } }: Draw): void {
+  // The browser's own anchoring would move the view as pictures get a size,
+  // and only the reader and the page may move it.
+  (filling() as HTMLElement).style.setProperty(
+    "overflow-anchor",
+    "none",
+    "important",
+  );
   scrollTo({ top, left, behavior: "instant" });
-  hold.hold(scrollY, layout());
+  hold.hold(scrollY);
   const across = scrollX;
   const images = Array.from(all(own, "img")) as HTMLImageElement[];
   const decode = method<Element, [], Promise<void>>(
@@ -426,13 +431,13 @@ function restore({ scroll: { top, left } }: Draw): void {
   );
   void Promise.allSettled(images.map((image) => decode(image))).then(() => {
     // Not after the reader has moved.
-    if (scrollX !== across || hold.leads(scrollY, layout())) return;
+    if (scrollX !== across || hold.leads(scrollY, max())) return;
     // The pictures have their size now, so the range may have changed: the
     // place the page wants, or the other side's share, is taken again.
     if (target !== null) apply();
     else {
       scrollTo({ top, left, behavior: "instant" });
-      hold.hold(scrollY, layout());
+      hold.hold(scrollY);
     }
   });
 }
@@ -443,7 +448,7 @@ function restore({ scroll: { top, left } }: Draw): void {
 // then put where the page wants it.
 function rest(): void {
   if (innerWidth === 0 || innerHeight === 0) return;
-  hold.hold(scrollY, layout());
+  hold.hold(scrollY);
   if (target !== null) apply();
 }
 listen(window, "resize", rest);
@@ -504,7 +509,7 @@ function watch(): void {
     // The reader moved: the target is done. Seen here and now, so a picture
     // still loading cannot put the view back at the target and keep it alive
     // past the move that ended it.
-    if (target !== null && hold.leads(scrollY, layout())) target = null;
+    if (target !== null && hold.leads(scrollY, max())) target = null;
     if (waiting) return;
     waiting = true;
     // One report per frame, from the place at the end of it, so the last one
@@ -515,14 +520,14 @@ function watch(): void {
       // page gives it, and its scroll event is the landing, not the reader.
       const span = max();
       const lead =
-        innerWidth > 0 && innerHeight > 0 && hold.leads(scrollY, layout())
+        innerWidth > 0 && innerHeight > 0 && hold.leads(scrollY, max())
           ? shareOf(scrollY, span)
           : null;
       // The reader moved: the target is done, and the place they moved to is
       // now the place at rest, so the next report from it is an echo.
       if (lead !== null) {
         target = null;
-        hold.hold(scrollY, layout());
+        hold.hold(scrollY);
       }
       reply({ type: "scroll", top: scrollY, left: scrollX, lead });
     });
