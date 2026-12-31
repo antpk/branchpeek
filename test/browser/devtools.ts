@@ -107,6 +107,10 @@ export type Page = {
   waitFor(expression: string, what?: string): Promise<Answer>;
   /** A real click of the mouse at a place in the window. */
   clickAt(x: number, y: number): Promise<void>;
+  /** A real turn of the mouse wheel at a place in the window. */
+  wheelAt(x: number, y: number, down: number): Promise<void>;
+  /** Ends the page's process, as for a page that no longer answers. */
+  crash(): Promise<void>;
   /** The window's width and the colour scheme. */
   look(width: number, scheme: "light" | "dark"): Promise<void>;
   /** A PNG of the window. */
@@ -196,6 +200,7 @@ export async function startBrowser(
   const seen: Seen = { requests: [], errors: [], said: [], popups: [] };
   const pages: string[] = [];
   let loads = 0;
+  let crashes = 0;
   // To mark a request when it is refused.
   const asked = new Map<string, Seen["requests"][number]>();
 
@@ -259,6 +264,8 @@ export async function startBrowser(
         .catch(() => {});
     } else if (method === "Page.loadEventFired" && session === pages[0]) {
       loads++;
+    } else if (method === "Inspector.targetCrashed" && session === pages[0]) {
+      crashes++;
     }
   });
 
@@ -288,6 +295,8 @@ export async function startBrowser(
   const main = pages[0] as string;
   const send = (method: string, params?: object) =>
     connection.send(method, params, main);
+  // Says when the page's process ends.
+  await send("Inspector.enable");
 
   const evaluate = async (expression: string) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
@@ -326,6 +335,27 @@ export async function startBrowser(
           clickCount: 1,
         });
       }
+    },
+    async wheelAt(x, y, deltaY) {
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        x,
+        y,
+        deltaX: 0,
+        deltaY,
+      });
+    },
+    async crash() {
+      const before = crashes;
+      // A page stuck in a script takes no order to crash, so its process is
+      // killed: each renderer this browser says is its own.
+      const { processInfo } = await connection.send(
+        "SystemInfo.getProcessInfo",
+      );
+      for (const { type, id } of processInfo) {
+        if (type === "renderer") process.kill(id, "SIGKILL");
+      }
+      await until("the page to crash", async () => crashes > before);
     },
     async look(width, scheme) {
       await send("Emulation.setDeviceMetricsOverride", {

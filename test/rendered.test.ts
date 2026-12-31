@@ -123,6 +123,30 @@ test("an SVG's own size is told from one that takes the room", () => {
   assert.equal(pictureFacts(null, 5), "No fixed size · 5 bytes");
 });
 
+test("only the first element of an SVG is read, in one pass", () => {
+  const svg = '<svg width="1" height="1"/>';
+  for (const before of [
+    '<?xml version="1.0"?>',
+    "<!-- <svg> -->",
+    "<![CDATA[ <svg> ]]>",
+    '<!DOCTYPE svg [ <!ENTITY a "]>"> <!-- ]> --> ]>',
+  ]) {
+    assert.equal(svgHasSize(before + svg), true, before);
+  }
+  assert.equal(svgHasSize(`<html>${svg}</html>`), false);
+  // Each of these took a search for the tag minutes.
+  const started = performance.now();
+  for (const hostile of [
+    `<?x ${"<svg ".repeat(400_000)}'?>${svg}`,
+    `<!--${"<!--".repeat(400_000)}-->${svg}`,
+    `<svg a="${" width='".repeat(100_000)}" width="1" height="1">`,
+  ]) {
+    assert.equal(svgHasSize(hostile), true);
+  }
+  assert.equal(svgHasSize("<svg ".repeat(400_000)), false);
+  assert.ok(performance.now() - started < 2000);
+});
+
 test("a stored place that is missing or garbage is none", () => {
   for (const text of [null, "", "{", "null", "7", "{}", '{"path":1}']) {
     assert.equal(parsePlace(text), null, String(text));
@@ -147,6 +171,12 @@ test("only unchanged text is sure to draw the same", () => {
   const bytes = { type: "binary" as const, size: 1 };
   assert.equal(
     sameText({ old: bytes, new: bytes }, { old: bytes, new: bytes }),
+    false,
+  );
+  // Nothing but its size is known of this one either.
+  const other = { type: "not_utf8" as const, size: 1 };
+  assert.equal(
+    sameText({ old: other, new: other }, { old: other, new: other }),
     false,
   );
 });

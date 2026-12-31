@@ -107,6 +107,13 @@ const HEAVY: Record<string, string> = {
   "heavy-light.mmd": "flowchart LR\n  A --> B\n",
 };
 
+/** Drawn taller than a frame may be. */
+const TALL = [
+  "flowchart TD",
+  ...Array.from({ length: 80 }, (_, i) => `  A${i} --> A${i + 1}`),
+  "",
+].join("\n");
+
 /** Files that cannot be shown whole, each with the sentence that says so. */
 function limits(): Record<string, string> {
   const uses = Array.from(
@@ -243,6 +250,7 @@ async function repository(root: string, trap: string): Promise<void> {
     "app.ts": "export const greeting = 'new made-up sample';\n",
     ...hostile(trap),
     ...HEAVY,
+    "tall.mmd": TALL,
     ...limits(),
   });
   commit();
@@ -502,6 +510,8 @@ async function scenario(
     "the same file, Rendered, at the same place",
   );
 
+  await drawingStopped(browser);
+  await tall(browser);
   await limited(browser);
   await slowToLex(browser);
   await rapidSwitching(browser);
@@ -649,6 +659,77 @@ async function hiddenCode({ page }: Browser) {
   await page.evaluate("document.getElementById('whole').click()");
   await page.evaluate("document.getElementById('as-rendered').click()");
   await page.waitFor("document.querySelector('#rendered .sheet')", "Rendered");
+}
+
+const NOTE = "Object.keys(sessionStorage).find((k) => k.includes('.drawing:'))";
+
+const shownAs = (name: string, rendered: boolean) =>
+  `document.getElementById('file-path')?.textContent === ${JSON.stringify(name)}
+    && document.getElementById('as-rendered').getAttribute('aria-pressed') === '${rendered}'`;
+
+/**
+ * A drawing that stops the page: the reload after it shows Code. An ordinary
+ * reload in the middle of a drawing does not.
+ */
+async function drawingStopped(browser: Browser) {
+  const { page } = browser;
+  await page.waitFor(`!${NOTE}`, "no note after a drawing");
+  await choose(browser, "heavy-a.mmd");
+  await page.waitFor(NOTE, "a note while it is drawn");
+  await page.reload();
+  await page.waitFor(shownAs("heavy-a.mmd", true), "still Rendered");
+  await page.waitFor(diagramsSettled(1), "the diagram");
+
+  // A picture's decoding that never ends.
+  await choose(browser, "app.ts");
+  await page.waitFor(`!${NOTE}`, "no note");
+  await page.evaluate(
+    "HTMLImageElement.prototype.decode = () => { for (;;) {} }",
+  );
+  // Without waiting for an answer: none comes.
+  await page.evaluate(
+    inPage(
+      `const found = ${row("picture.png")}; setTimeout(() => found.click());`,
+    ),
+  );
+  await pause(1000);
+  await page.crash();
+  await page.reload();
+  await page.waitFor(
+    `${shownAs("picture.png", false)}
+      && document.getElementById('file-note').textContent.includes('Code is shown')`,
+    "Code, and why",
+  );
+  // The choice for other files is as it was, and this one stays held.
+  await choose(browser, "data.csv");
+  await page.waitFor(shownAs("data.csv", true), "another file, Rendered");
+  await choose(browser, "picture.png");
+  await page.waitFor(shownAs("picture.png", false), "still Code");
+  await click(browser, "document.getElementById('as-rendered')", "Rendered");
+  await page.waitFor(pictures(".picture img", 2), "it is tried again");
+  await page.waitFor(
+    `!${NOTE} && document.getElementById('file-note').textContent === ''`,
+  );
+}
+
+/** A diagram taller than its frame may be is scrolled inside it. */
+async function tall(browser: Browser) {
+  const { page } = browser;
+  await choose(browser, "tall.mmd");
+  await page.waitFor(diagramsSettled(1), "the tall diagram");
+  const box = await page.evaluate(`(() => {
+    const r = document.querySelector('#rendered iframe').getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + 200, height: r.height };
+  })()`);
+  assert.equal(box.height, 4000);
+  await pause(300);
+  const outer = "document.getElementById('rendered').scrollTop";
+  const at = await page.evaluate(outer);
+  const before = await page.screenshot();
+  await page.wheelAt(box.x, box.y, 300);
+  await pause(500);
+  assert.equal(await page.evaluate(outer), at, "the frame takes the wheel");
+  assert.ok(!before.equals(await page.screenshot()), "the drawing moved");
 }
 
 /** What cannot be drawn says why, and what can be shown of it still is. */

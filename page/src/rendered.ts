@@ -47,6 +47,7 @@ export function bytesRoute(
 export function sameText(a: Versions, b: Versions): boolean {
   const same = (one: Version, other: Version) =>
     one.type !== "binary" &&
+    one.type !== "not_utf8" &&
     Object.entries(one).join("\0") === Object.entries(other).join("\0");
   return same(a.old, b.old) && same(a.new, b.new);
 }
@@ -132,16 +133,72 @@ export function textSide(
 const LENGTH =
   /^\s*\+?(\d*\.)?\d+(e[+-]?\d+)?(px|pt|pc|cm|mm|q|in|em|ex)?\s*$/i;
 
+/**
+ * Where the markup from `at` to the next first element ends: a comment, CDATA,
+ * a processing instruction or a DOCTYPE. -1 when it has no end.
+ */
+function skip(text: string, at: number): number {
+  for (const [open, close] of [
+    ["<!--", "-->"],
+    ["<![CDATA[", "]]>"],
+    ["<?", "?>"],
+  ] as const) {
+    if (!text.startsWith(open, at)) continue;
+    const end = text.indexOf(close, at + open.length);
+    return end < 0 ? -1 : end + close.length;
+  }
+  // A DOCTYPE, whose own `>` is outside quotes, comments and its `[…]`.
+  const part = /<!--[\s\S]*?(?:-->|$)|"[^"]*"|'[^']*'|[[\]>]/g;
+  part.lastIndex = at + 2;
+  let depth = 0;
+  for (let found = part.exec(text); found; found = part.exec(text)) {
+    if (found[0] === "[") depth++;
+    else if (found[0] === "]") depth--;
+    else if (found[0] === ">" && depth <= 0) return part.lastIndex;
+  }
+  return -1;
+}
+
+/**
+ * The attributes of the first element, if that is an `svg`. One pass over the
+ * text: a regular expression that searches for the tag is quadratic.
+ */
+function rootAttributes(text: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  let at = text.indexOf("<");
+  while (at >= 0 && (text[at + 1] === "!" || text[at + 1] === "?")) {
+    const end = skip(text, at);
+    at = end < 0 ? -1 : text.indexOf("<", end);
+  }
+  const root = /<(?:[\w-]+:)?svg(?=[\s/>])/y;
+  root.lastIndex = at;
+  if (at < 0 || !root.test(text)) return attributes;
+  const token = /"[^"]*"|'[^']*'|[^\s=/>"']+|\s+|./gy;
+  token.lastIndex = root.lastIndex;
+  let name = "";
+  let equals = false;
+  for (let found = token.exec(text); found; found = token.exec(text)) {
+    const [word] = found;
+    if (word === ">") return attributes;
+    if (/^\s/.test(word)) continue;
+    if (word === "=") equals = true;
+    else {
+      if (equals && /^["']/.test(word)) {
+        attributes.set(name, word.slice(1, -1));
+      }
+      name = word;
+      equals = false;
+    }
+  }
+  // The tag never ends.
+  return new Map();
+}
+
 /** Whether the outermost element of an SVG gives it a size of its own. */
 export function svgHasSize(text: string): boolean {
-  const bare = text.replace(/<!--[\s\S]*?-->/g, "");
-  const root = /<(?:[\w-]+:)?svg(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>/.exec(
-    bare,
-  )?.[1];
+  const attributes = rootAttributes(text);
   const fixed = (name: string) => {
-    const found = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])(.*?)\\1`).exec(
-      root ?? "",
-    )?.[2];
+    const found = attributes.get(name);
     return (
       found !== undefined && LENGTH.test(found) && Number.parseFloat(found) > 0
     );

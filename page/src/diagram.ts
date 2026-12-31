@@ -10,6 +10,7 @@ import {
   TOO_SLOW,
   tooLarge,
 } from "./diagram-rules.ts";
+import { beginDrawing } from "./drawing-note.ts";
 
 type Job = {
   holder: HTMLElement;
@@ -84,6 +85,7 @@ export function watchDiagrams(area: HTMLElement): () => void {
     job: Job;
     frame: HTMLIFrameElement;
     timer: ReturnType<typeof setTimeout>;
+    done: () => void;
   } | null = null;
 
   const end = () => {
@@ -91,6 +93,7 @@ export function watchDiagrams(area: HTMLElement): () => void {
     const ended = drawing;
     drawing = null;
     clearTimeout(ended.timer);
+    ended.done();
     return ended;
   };
 
@@ -141,6 +144,7 @@ export function watchDiagrams(area: HTMLElement): () => void {
     drawing = {
       job,
       frame,
+      done: beginDrawing(),
       timer: setTimeout(() => {
         end();
         if (document.hidden) {

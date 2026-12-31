@@ -19,6 +19,12 @@ import {
   pickChange,
   type ViewChoice,
 } from "./changes.ts";
+import {
+  beginDrawing,
+  drawingFile,
+  drawingKey,
+  leftNote,
+} from "./drawing-note.ts";
 import { languageFor } from "./highlight.ts";
 import type { Entry } from "./model.ts";
 import { loadPlace, savePlace } from "./panel.ts";
@@ -90,6 +96,9 @@ const KEEPS_CHANGING =
   "The files keep changing, so this file cannot be shown as the list has it. Reload to try again.";
 /** An answer this fast shows no sign of loading, in milliseconds. */
 const QUIET = 300;
+
+const STOPPED =
+  "This file was being drawn when the page last stopped responding, so Code is shown. Choose Rendered to try again.";
 
 const TOO_DIFFERENT =
   "The two versions differ too much to be compared line by line. This is the new one, as it is.";
@@ -197,9 +206,20 @@ export function setUpPane(
   // The file asked for, and what a reload of the page comes back to.
   let current: Chosen | null = null;
   let place: Place | null = loadPlace();
+  const keyOf = ({ entry }: Chosen) =>
+    drawingKey(entry.path, entry.state === "deleted");
+  // The file that a reload comes back to, if drawing it stopped the page: it is
+  // shown as Code until Rendered is chosen for it.
+  let held =
+    place && leftNote() === drawingKey(place.path, place.deleted)
+      ? leftNote()
+      : null;
+  const isHeld = (chosen: Chosen) => keyOf(chosen) === held;
+  /** Whether this file is to be shown rendered, if it can be. */
+  const wanted = (chosen: Chosen) => settings.rendered && !isHeld(chosen);
   const rendering = () =>
-    settings.rendered &&
     current !== null &&
+    wanted(current) &&
     renderKind(current.entry.path) !== null;
   const hasContent = () => shown !== null || rendered.sides().length > 0;
 
@@ -313,8 +333,8 @@ export function setUpPane(
       buttons.nextFile.focus();
     }
     modes.hidden = !renderable;
-    asCode.setAttribute("aria-pressed", String(!settings.rendered));
-    asRendered.setAttribute("aria-pressed", String(settings.rendered));
+    asCode.setAttribute("aria-pressed", String(!wanted(chosen)));
+    asRendered.setAttribute("aria-pressed", String(wanted(chosen)));
     for (const button of [buttons.previousChange, buttons.nextChange]) {
       button.setAttribute("aria-disabled", String(rendering()));
     }
@@ -451,11 +471,14 @@ export function setUpPane(
     const scroll = again ? code.scrollTop : 0;
     clear();
     shown = { view, conflicted };
-    const notes = conflicted && view.kind !== "message" ? [CONFLICT] : [];
+    const notes = current && isHeld(current) ? [STOPPED] : [];
     if (view.kind === "message") {
       say(view.message);
+      drawnNote = notes.join(" ");
+      note.textContent = drawnNote;
       return;
     }
+    if (conflicted) notes.push(CONFLICT);
     if (view.kind === "full" && view.message) notes.push(view.message);
     let made: CodeViewItem<undefined>;
     let as: Exclude<FileView, { kind: "message" }> = view;
@@ -535,6 +558,7 @@ export function setUpPane(
     }
     nextLanding = "first";
     loading = true;
+    let drawingDone = () => {};
     // The comparison this question is about.
     const named = labels;
     const mine = new AbortController();
@@ -551,6 +575,10 @@ export function setUpPane(
       );
       if (asked !== latest) return;
       if (rendering()) {
+        drawingFile(entry.path, deleted);
+        const done = beginDrawing();
+        // Also when this is given up: `finally` runs for every way out.
+        drawingDone = done;
         const made = await rendered.prepare(chosen, versions, mine.signal);
         if (asked !== latest) return;
         loading = false;
@@ -615,6 +643,7 @@ export function setUpPane(
         say(failure.message, true);
       }
     } finally {
+      drawingDone();
       clearTimeout(slow);
     }
   };
@@ -659,12 +688,13 @@ export function setUpPane(
   const setRendered = (on: boolean) => {
     const chosen = current;
     if (!chosen || renderKind(chosen.entry.path) === null) return;
-    if (settings.rendered === on) return;
+    if (wanted(chosen) === on) return;
     // These go away with the view they belong to.
     const going = [whole, wrap, sideButtons.old, sideButtons.new];
     if (going.includes(document.activeElement as HTMLElement)) {
       (on ? asRendered : asCode).focus();
     }
+    if (on && isHeld(chosen)) held = null;
     settings.rendered = on;
     actions.save();
     // Nothing of the other view stays while this one is read.
@@ -745,7 +775,8 @@ export function setUpPane(
     cycleView: () => setView(nextView(settings.view)),
     toggleWhole,
     toggleWrap,
-    toggleRendered: () => setRendered(!settings.rendered),
+    toggleRendered: () =>
+      setRendered(!(current ? wanted(current) : settings.rendered)),
     compare: (next) => {
       labels = next;
     },

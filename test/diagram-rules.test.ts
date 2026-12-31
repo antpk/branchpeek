@@ -32,3 +32,28 @@ test("a source over the limit is not drawn", () => {
   assert.equal(tooLarge("a".repeat(2000)), false);
   assert.equal(tooLarge("a".repeat(2001)), true);
 });
+
+test("a block diagram's numbers and blocks on one line are limited", () => {
+  const block = (body: string) => tooLarge(`block-beta\n  ${body}`);
+  assert.equal(block("columns 3\n  a space:2 b:3"), false);
+  assert.equal(block('a["port:8080"]'), false);
+  for (const body of [
+    "a space:100000000 b",
+    "a:1000 b",
+    "columns 1000",
+    "space:999 ".repeat(2),
+    "a ".repeat(600),
+    "a(x)".repeat(600),
+  ]) {
+    assert.equal(block(body), true, body.slice(0, 40));
+  }
+  // Another kind of diagram may hold such a number.
+  assert.equal(tooLarge("pie\n  title a:100000"), false);
+});
+
+test("what `&` separates counts as statements", () => {
+  const nodes = (count: number) =>
+    `flowchart LR\n  ${Array.from({ length: count }, (_, i) => `n${i}`).join(" & ")}`;
+  assert.equal(tooLarge(nodes(500)), false);
+  assert.equal(tooLarge(nodes(2500)), true);
+});

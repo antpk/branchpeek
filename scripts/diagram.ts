@@ -6,7 +6,9 @@ import { Script } from "node:vm";
 const STYLE =
   "html,body{margin:0;background:transparent;overflow:hidden}" +
   "#drawn{overflow-x:auto;overflow-y:hidden}" +
-  "#drawn>svg{display:block;margin:0 auto}";
+  "#drawn>svg{display:block;margin:0 auto}" +
+  // The page makes a frame no higher than `MAX_HEIGHT`: then it scrolls.
+  "@media (min-height:4000px){html{overflow-y:auto}}";
 
 /** Takes the bundled script, which must be minified and so without comments. */
 export function diagramDocument(script: string): {

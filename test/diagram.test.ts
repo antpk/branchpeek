@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { MAX_HEIGHT } from "../page/src/diagram-rules.ts";
 import { diagramDocument } from "../scripts/diagram.ts";
 
 test("the frame's script cannot end its element and has the policy's hash", () => {
@@ -20,4 +21,11 @@ test("the frame's script cannot end its element and has the policy's hash", () =
   assert.ok(policy.includes(`script-src 'sha256-${hash}';`), policy);
   // A real CR or NUL would be changed by the HTML parser.
   assert.throws(() => diagramDocument("`a\r`"), /CR or NUL/);
+});
+
+test("a frame at its greatest height scrolls what is taller", () => {
+  const { html } = diagramDocument("");
+  assert.ok(
+    html.includes(`@media (min-height:${MAX_HEIGHT}px){html{overflow-y:auto}}`),
+  );
 });
