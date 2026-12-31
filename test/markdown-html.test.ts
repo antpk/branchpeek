@@ -353,6 +353,29 @@ test("a raw content element is one literal, never looked into", () => {
   ]);
 });
 
+test("a nested open, a kept title on `a`, and an unquoted value with a slash", () => {
+  // A second opening tag does not end a raw content element: everything up
+  // to the first closing tag is one literal, as a browser reads it.
+  assert.deepEqual(tokens("<script><script><b>x</b></script>"), [
+    { kind: "literal", value: "<script><script><b>x</b></script>" },
+  ]);
+  // `title` is one of the two attributes `a` may hold.
+  assert.deepEqual(tokens('<a href="ok" title="Tip">')[0], {
+    kind: "open",
+    name: "a",
+    attrs: { href: "ok", title: "Tip" },
+    raw: '<a href="ok" title="Tip">',
+  });
+  // An unquoted value runs to the `>`: the `/` of `/>` is part of it, as a
+  // browser reads `<img src=logo.png/>`.
+  assert.deepEqual(tokens("<img src=logo.png/>")[0], {
+    kind: "open",
+    name: "img",
+    attrs: { src: "logo.png/" },
+    raw: "<img src=logo.png/>",
+  });
+});
+
 test("what is not a well formed tag is text and nothing is lost", () => {
   for (const raw of [
     "a < b",

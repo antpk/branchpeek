@@ -54,6 +54,13 @@ function sample(): Sample {
     "",
     "<em>two</em>",
     "",
+    // A block of text only stays inside the open div it stands between.
+    '<div align="center">',
+    "",
+    "<marquee>x</marquee>",
+    "",
+    "</div>",
+    "",
     // Blocks that must stay text.
     "<script>alert(1)</script>",
     "",
@@ -73,6 +80,17 @@ function sample(): Sample {
     "",
     "[Data](data:text/html;base64,AAAA)",
     "",
+    // The same addresses written as raw HTML: no element, and no literal
+    // close left behind.
+    '<a href="javascript:alert(1)">Evil</a>',
+    "",
+    '<a href="data:text/html;base64,AAAA">Data</a>',
+    "",
+    // A relative address of a listed file is a link, and a title is kept.
+    '<a href="logo.png">The logo</a>',
+    "",
+    '<a href="https://example.invalid/" title="Tip">Outside</a>',
+    "",
     // A picture from another host: the usual note, and no request.
     '<img src="http://outside.invalid/far.png" alt="far">',
     "",
@@ -80,12 +98,18 @@ function sample(): Sample {
     '<picture><source media="(prefers-color-scheme: dark)" srcset="dark.png"><img src="light.png" alt="Logo" width="120"></picture>',
     "",
     // Inline elements, one left unclosed, and a stray close. The unclosed one
-    // is last: what it leaves open is the end of the document.
+    // stays unclosed: it is drawn inside its paragraph and never closed.
     "a <sub>b</sub> c",
     "",
     "a stray </p> here",
     "",
     "an <sub>unclosed",
+    "",
+    // A close of an outer element closes the ones inside it: what follows is
+    // in neither of them.
+    "<div><sub>inner</div>",
+    "",
+    "<em>after</em>",
     "",
   ].join("\n");
   const deep = [
@@ -180,11 +204,57 @@ return [
   subs.map((s) => s.textContent),
   subs[1]?.parentElement?.tagName === 'P',
   md.textContent.includes('a stray </p> here'),
-  md.querySelectorAll('sub').length === 2,
+  md.querySelectorAll('sub').length === 3,
 ];`),
       ),
-      [["b", "unclosed"], true, true, true],
+      [["b", "unclosed", "inner"], true, true, true],
       "sub, the unclosed sub, and the stray close",
+    );
+
+    // A close of an outer element closes the ones inside it: `after` is in
+    // neither the sub nor that div.
+    assert.deepEqual(
+      await page.evaluate(
+        DRAWING(`const sub = [...md.querySelectorAll('sub')].find((s) => s.textContent === 'inner');
+const box = sub?.parentElement;
+const em = [...md.querySelectorAll('em')].find((e) => e.textContent === 'after');
+return [
+  sub !== undefined && box?.tagName === 'DIV',
+  em !== undefined && !box?.contains(em),
+  em !== undefined && !sub?.contains(em),
+];`),
+      ),
+      [true, true, true],
+      "the outer close ends the sub and the div with it",
+    );
+
+    // A block of text only stays inside the open div it stands between.
+    assert.deepEqual(
+      await page.evaluate(
+        DRAWING(`const box = [...md.querySelectorAll('div.md-center')].find((d) => d.textContent.includes('<marquee>'));
+return [
+  box !== undefined,
+  box?.querySelector('p')?.textContent === '<marquee>x</marquee>',
+];`),
+      ),
+      [true, true],
+      "the literal-only block stays inside the div",
+    );
+
+    // Raw HTML addresses: javascript: and data: make no element and leave no
+    // literal close; a listed file is a link; a title is kept.
+    assert.deepEqual(
+      await page.evaluate(
+        DRAWING(`const links = [...md.querySelectorAll('a')];
+return [
+  !links.some((a) => a.textContent === 'Evil' || a.textContent === 'Data'),
+  !md.textContent.includes('</a>'),
+  links.some((a) => a.classList.contains('md-file') && a.textContent === 'The logo'),
+  links.some((a) => a.title === 'Tip' && a.href.startsWith('https://example.invalid/')),
+];`),
+      ),
+      [true, true, true, true],
+      "raw HTML: no element for the bad addresses, the file is a link, the title kept",
     );
 
     // The blocks stay text, and make no element of their kind.
@@ -272,6 +342,45 @@ return [
     );
     assert.ok(Date.now() - started < 15_000, "the deep file draws quickly");
 
+    check(run, EXPECTED);
+  });
+});
+
+/** A file of more allowed elements than one side may draw. */
+function manySample(): Sample {
+  return {
+    before: { "many.md": "<br>".repeat(10) },
+    after: { "many.md": "<br>".repeat(50_100) },
+  };
+}
+
+test("more elements than a side may draw ends in the cut note", {
+  timeout: 120_000,
+}, async (t) => {
+  await withSample(t, manySample, async (run) => {
+    const { browser } = run;
+    const { page } = browser;
+    await run.open();
+    await choose(browser, "many.md");
+    await click(browser, "document.getElementById('as-rendered')", "Rendered");
+    const started = Date.now();
+    await page.waitFor(
+      DRAWING(`return md !== null && md.querySelector('p.md-cut') !== null;`),
+      "the cut note",
+    );
+    assert.ok(Date.now() - started < 30_000, "the big file draws quickly");
+    assert.deepEqual(
+      await page.evaluate(
+        DRAWING(`return [
+  md.querySelector('p.md-cut')?.textContent,
+  md.querySelectorAll('br').length <= 50_000,
+  // The drawn cap holds; the note is the one element past it.
+  md.querySelectorAll('*').length <= 50_001,
+];`),
+      ),
+      ["The rest is too long to show. Code shows all of it.", true, true],
+      "the note shows and the drawn side holds the cap, not more",
+    );
     check(run, EXPECTED);
   });
 });
