@@ -7,6 +7,7 @@ import {
   grammarNotices,
   packageNotice,
   standardLibraryNotice,
+  staticLibraryNotices,
 } from "../scripts/notices.ts";
 
 test("a package with no licence text stops the build", () => {
@@ -66,4 +67,11 @@ test("an Apache licence that is not there stops the build", () => {
   } finally {
     rmSync(root, { recursive: true });
   }
+});
+
+test("the static build's C library and unwinder are named with their texts", () => {
+  const [musl, unwind] = staticLibraryNotices(join(import.meta.dirname, ".."));
+  assert.match(musl, /musl C library/);
+  assert.match(musl, /Rich Felker/);
+  assert.match(unwind, /LLVM Exceptions to the Apache 2\.0 License/);
 });

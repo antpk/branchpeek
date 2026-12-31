@@ -233,6 +233,23 @@ export function standardLibraryNotice(root: string): string {
   ]);
 }
 
+// The Linux downloads are static: musl and LLVM's libunwind, which come with
+// Rust's musl target, are inside the program. Their texts are kept in
+// licenses/, from musl 1.2.5 and LLVM's libunwind/LICENSE.TXT.
+export function staticLibraryNotices(root: string): string[] {
+  const text = (name: string) =>
+    readFileSync(join(root, "licenses", name), "utf8");
+  return [
+    section("musl C library (MIT), in the static Linux build", [
+      text("musl.txt"),
+    ]),
+    section(
+      "LLVM libunwind (Apache-2.0 WITH LLVM-exception), in the static Linux build",
+      [text("libunwind.txt")],
+    ),
+  ];
+}
+
 // Each grammar file exports its own grammar last, after those it embeds.
 async function grammarName(file: string): Promise<string> {
   const module = (await import(pathToFileURL(file).href)) as {
@@ -265,5 +282,6 @@ export async function notices(root: string, inputs: string[]): Promise<string> {
     grammarNotices(grammars, collected),
     ...crateNotices(root),
     standardLibraryNotice(root),
+    ...staticLibraryNotices(root),
   ].join("\n");
 }
