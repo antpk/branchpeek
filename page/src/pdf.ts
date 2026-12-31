@@ -13,6 +13,7 @@ import {
   type Place,
   readFromPdf,
   SLOW_PDF,
+  type Spot,
   TOO_LARGE_PDF,
   type ToFrame,
 } from "./pdf-rules.ts";
@@ -78,6 +79,8 @@ export function pdfView(title: string): {
 } {
   const sheet = document.createElement("div");
   sheet.className = "sheet pdf";
+  // It follows the other side by itself: see `rendered-view.ts`.
+  sheet.dataset.linked = "";
   let at: Place = { top: 0, left: 0 };
   let frame: HTMLIFrameElement | null = null;
   /** The bytes that the frame shows. */
@@ -85,6 +88,11 @@ export function pdfView(title: string): {
 
   const send = (message: ToFrame, transfer: Transferable[] = []) =>
     frame?.contentWindow?.postMessage(message, "*", transfer);
+  // The other side's place, from its lead. Sent on as it came.
+  sheet.addEventListener("follow", (event) => {
+    const { detail } = event as CustomEvent<Spot>;
+    send({ type: "follow", page: detail.page, at: detail.at });
+  });
   for (const side of ["top", "left"] as const) {
     Object.defineProperty(sheet, side === "top" ? "scrollTop" : "scrollLeft", {
       get: () => at[side],
@@ -134,6 +142,11 @@ export function pdfView(title: string): {
             if (message.type === "scroll") {
               at = { top: message.top, left: message.left };
               sheet.dispatchEvent(new Event("scroll"));
+              if (message.lead !== null) {
+                sheet.dispatchEvent(
+                  new CustomEvent("lead", { detail: message.lead }),
+                );
+              }
             } else if (message.type === "key") {
               press(sheet, message.key);
             } else {
