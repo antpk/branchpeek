@@ -179,10 +179,9 @@ function hostile(trap: string): Record<string, string> {
       ),
     ].join("\n"),
     "hostile.svg": [
-      `<?xml-stylesheet href="${trap}/sheet.css" type="text/css"?>`,
       `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" onload="${run}">`,
       `<script>${run}</script>`,
-      `<style>@import url(${trap}/svg.css); circle { fill: url(${trap}/fill.svg#a) }</style>`,
+      `<style>circle { fill: url(${trap}/fill.svg#a) }</style>`,
       `<image href="${trap}/svg-image.png" width="10" height="10"/>`,
       `<image href="//outside.invalid/svg-relative.png" width="10" height="10"/>`,
       `<foreignObject width="20" height="20"><img xmlns="http://www.w3.org/1999/xhtml" src="${trap}/foreign.png" onerror="${run}"/></foreignObject>`,

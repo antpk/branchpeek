@@ -77,6 +77,10 @@ test("a download with the right checksum is unpacked and kept", async () => {
   assert.equal(readFileSync(binary, "utf8"), "stand-in\n");
   // A second time it comes from the cache.
   assert.equal(await ensureBrowser({ ...source, url: "data:," }), binary);
+  // A folder left without its program is replaced.
+  rmSync(binary);
+  assert.equal(await ensureBrowser(source), binary);
+  assert.equal(readFileSync(binary, "utf8"), "stand-in\n");
 });
 
 test("a browser of one's own is used as it is", async () => {

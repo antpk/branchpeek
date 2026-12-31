@@ -87,6 +87,10 @@ export async function ensureBrowser(
       stdio: "ignore",
     });
     await rm(join(temporary, "browser.zip"));
+    // A folder left without its program would stop the rename every time.
+    if (!existsSync(binary)) {
+      await rm(folder, { recursive: true, force: true });
+    }
     try {
       await rename(temporary, folder);
     } catch (error) {
