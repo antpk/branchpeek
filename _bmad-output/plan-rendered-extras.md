@@ -162,6 +162,8 @@ Status: in-progress
 - Verification performed: `npm run build:page && cargo build --release --locked`, `npm test` 196 pass / 0 fail, `npm run test:browser` 5 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean.
 - Residual risks: the browser test exercises the two-sided case in two columns only -- a one-column view, a side that is added or deleted (S3) and frames with no range are not separately exercised; the PDF smoothness measurement and screenshots of the browser task remain.
 
+- Scroll smoothness, measured in headless Chromium with a made-up PDF of 300 (old) and 304 (new) pages, side by side: in small steps the follower reached the place in 0.3 ms median, 16.6 ms at the 95th percentile, never more than one 60 px step behind; ten big jumps took 28 ms median, 33 ms worst; no long task and no frame gap over 50 ms. Not covered: a real wheel or trackpad, GPU painting, long sessions.
+
 ## Plan Change Log
 
 ## Review Triage Log

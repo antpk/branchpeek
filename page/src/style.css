@@ -723,6 +723,14 @@ button[aria-disabled="true"] {
   color: light-dark(var(--shiki-light), var(--shiki-dark));
 }
 
+.markdown kbd {
+  padding: 0.05em 0.35em;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+}
+
 .markdown .md-html {
   white-space: pre-wrap;
 }
