@@ -8,7 +8,7 @@ import { byteSize, shortCommit } from "./view.ts";
 export type Side = "old" | "new";
 /** Each kind has one renderer module in renderers/. */
 export type Kind =
-  "picture" | "table" | "markdown" | "diagram" | "html" | "pdf";
+  "picture" | "table" | "markdown" | "diagram" | "html" | "pdf" | "notebook";
 
 const KINDS: [Kind, RegExp][] = [
   ["picture", PICTURE_NAME],
@@ -17,6 +17,7 @@ const KINDS: [Kind, RegExp][] = [
   ["diagram", /\.(mmd|mermaid)$/i],
   ["html", /\.html?$/i],
   ["pdf", /\.pdf$/i],
+  ["notebook", /\.ipynb$/i],
 ];
 
 /** How a file of this name is rendered, or null: then it is only code. */

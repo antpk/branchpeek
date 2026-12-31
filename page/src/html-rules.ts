@@ -17,6 +17,8 @@ export type Draw = {
   dark: boolean;
   scroll: Place;
 };
+/** The page's colour scheme, when it changes under a "fit" frame. */
+export type Theme = { type: "theme"; dark: boolean };
 /** A stylesheet or a picture that the file names. */
 export type Named = { id: number; href: string };
 /** A `style` element's text, or a `style` attribute's. */
@@ -88,6 +90,11 @@ export function readDraw(data: unknown): Draw | null {
     return null;
   }
   return { type, html, mode, dark, scroll: at };
+}
+
+export function readTheme(data: unknown): Theme | null {
+  const { type, dark } = fields(data) ?? {};
+  return type === "theme" && typeof dark === "boolean" ? { type, dark } : null;
 }
 
 export function readHave(data: unknown): Have | null {

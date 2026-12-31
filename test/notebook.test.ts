@@ -109,7 +109,7 @@ test("the best of what an output offers", () => {
   });
   const svg = best("image/png");
   assert.ok(svg?.kind === "html" && svg.plain === "p");
-  const source = /^<img src="data:image\/svg\+xml;base64,([^"]+)">$/.exec(
+  const source = /^<img [^>]*src="data:image\/svg\+xml;base64,([^"]+)">$/.exec(
     svg.html,
   )?.[1];
   assert.equal(Buffer.from(source ?? "", "base64").toString(), "<svg>é</svg>");

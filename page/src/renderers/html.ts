@@ -63,7 +63,7 @@ function sourceOf(chosen: Chosen, side: Side, signal: AbortSignal): Source {
 }
 
 /** Does in the page what the key does there. */
-function press(from: HTMLElement, key: string): void {
+export function press(from: HTMLElement, key: string): void {
   // The list of keys closes by Escape, which the frame would otherwise get.
   if (key === "?") from.closest<HTMLElement>("#rendered")?.focus();
   from.dispatchEvent(

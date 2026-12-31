@@ -49,6 +49,20 @@ addEventListener("message", (event) => {
   if (message) hear?.(message);
 });
 
+/** The "fit" frames that are up: they are told of a new colour scheme. */
+const fitted = new Set<HTMLIFrameElement>();
+dark.addEventListener("change", () => {
+  for (const frame of fitted) {
+    if (!frame.isConnected) fitted.delete(frame);
+    else {
+      frame.contentWindow?.postMessage(
+        { type: "theme", dark: dark.matches },
+        "*",
+      );
+    }
+  }
+});
+
 /** One "fit" frame is drawn at a time. */
 const fitting = createQueue(1);
 
@@ -175,6 +189,10 @@ function draw(
     frame.src = "/html";
     arm();
     holder.append(frame);
+    if (framing.mode === "fit") {
+      for (const old of fitted) if (!old.isConnected) fitted.delete(old);
+      fitted.add(frame);
+    }
     if (frame.contentWindow) heard.set(frame.contentWindow, hear);
     else fail(PAGE_FAILED);
   });

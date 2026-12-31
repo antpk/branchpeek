@@ -88,7 +88,8 @@ function svgImage(svg: string): string {
   for (let at = 0; at < bytes.length; at += 8192) {
     parts.push(String.fromCharCode(...bytes.subarray(at, at + 8192)));
   }
-  return `<img src="data:image/svg+xml;base64,${btoa(parts.join(""))}">`;
+  // Drawn on white, as such a picture is made for.
+  return `<img style="display:block;background:#fff" src="data:image/svg+xml;base64,${btoa(parts.join(""))}">`;
 }
 
 const note = (text: string): Output => ({ kind: "note", text });

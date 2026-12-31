@@ -19,6 +19,7 @@ import {
   type Named,
   readDraw,
   readHave,
+  readTheme,
   type Styled,
 } from "../src/html-rules.ts";
 
@@ -122,13 +123,23 @@ type Wanted = {
 
 let drawn = false;
 let wanted: Wanted | null = null;
+/** What was drawn, and the style that follows the colour scheme. */
+let current: { draw: Draw; base: Element | null } | null = null;
 
 listen(window, "message", (event: MessageEvent) => {
   if (event.source !== host) return;
+  const theme = readTheme(event.data);
+  if (theme) {
+    if (current?.draw.mode !== "fit") return;
+    current.draw.dark = theme.dark;
+    if (current.base) setText(current.base, defaults(current.draw));
+    return;
+  }
   if (!drawn) {
     const draw = readDraw(event.data);
     if (!draw) return;
     drawn = true;
+    current = { draw, base: null };
     try {
       wanted = prepare(draw);
     } catch {
@@ -295,7 +306,7 @@ function defaults({ mode, dark }: Draw): string {
     `:where(html){color-scheme:${night ? "dark" : "light"};color:CanvasText}` +
     // The frame is as high as what it holds, which must not follow the frame.
     (mode === "fit"
-      ? ":where(html){display:flow-root}" +
+      ? ":where(html){display:flow-root;font:14px system-ui,sans-serif}" +
         "html,body{height:auto!important;min-height:0!important}"
       : "")
   );
@@ -324,6 +335,7 @@ function show(asked: Wanted, have: Have): void {
   }
   const base = create(own, "style");
   setText(base, defaults(draw));
+  if (current) current.base = base;
   const root = importNode(own, asked.root, true) as Element;
   replaceChild(own, root, rootOf(own));
   const head = Array.from(all(own, "head"))[0] as Element;
