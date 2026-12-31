@@ -104,6 +104,8 @@ Without T3 Code, forward the port and open the address that `branchpeek url` pri
 ssh -L 7420:127.0.0.1:7420 you@code-machine
 ```
 
+If you chose another port in step 3, use it in place of both numbers.
+
 Never make Branchpeek listen on the network. It only listens on `127.0.0.1`.
 
 ## Update

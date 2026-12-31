@@ -2,7 +2,7 @@
 title: 'Part 7: T3 Code button, downloads and install guides'
 type: feature
 created: '2026-12-31'
-status: in-review
+status: built, waiting for round 2 presses, push and proof
 baseline_revision_note: review diff is a2ea193..HEAD
 review: thorough
 review_source: pinned
@@ -143,3 +143,15 @@ Docs (README install section, `docs/install-for-agents.md`) are written by the d
 | 17 | blind | `button` reads the port back out of the address | low | rejected: the address is made a few lines away, and a wrong one fails loudly |
 | 18 | blind | GNU `tar` options | false | the script runs on Linux, in CI and the release job |
 | 19 | intent alignment | no run with T3 Code, a real release or a clean container yet | false | not a defect of the diff: the plan has them as later steps |
+
+### Round 2: Qwen, three passes (adversarial, edge cases, verification gaps), on ee29021
+
+| # | Lens | Finding | Verdict | Route and evidence |
+|---|------|---------|---------|--------------------|
+| 1 | adversarial | the `ssh -L` line keeps port 7420 after the guide offers another port | low | patched: guide and README |
+| 2 | adversarial | `V=0.1.0` does not exist while only the pre-release does | low | rejected: the guide is for the release; the `404` line already says to set `V`, and the proof exercises it |
+
+Edge cases and verification gaps: no findings.
+
+After this round: `only_one_holds_the_lock` moved to `tests/lock.rs`. Its cause (a child between fork and exec holds the descriptor) can happen in the server too, where it costs at most one start about 100 ms and listening late; see `deferred-work.md`.
+

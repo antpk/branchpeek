@@ -27,7 +27,7 @@ install -Dm 755 branchpeek-*/branchpeek "$HOME/.local/bin/branchpeek"
 
 **First click after a restart.** Nothing starts at login: the button starts the server when needed. On the first click after a restart, the preview can open before the server is up and show an error page. Press **Reload**.
 
-**Code on another machine.** Install on the machine that holds the code. The T3 Code desktop app connected to it needs nothing more. In a plain browser, forward the port with `ssh -L 7420:127.0.0.1:7420 you@code-machine` and open the address that `~/.local/bin/branchpeek url` prints there.
+**Code on another machine.** Install on the machine that holds the code. The T3 Code desktop app connected to it needs nothing more. In a plain browser, forward the port with `ssh -L 7420:127.0.0.1:7420 you@code-machine` and open the address that `~/.local/bin/branchpeek url` prints there. If you changed the port, forward that one.
 
 **Update.** Install the new version the same way. The next command replaces the running server.
 
