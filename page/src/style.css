@@ -187,6 +187,23 @@ fieldset {
   border-radius: 4px 0 0 4px;
 }
 
+.file-tools .group.pair {
+  gap: 0;
+}
+
+.file-tools .group.pair button {
+  border-radius: 0;
+}
+
+.file-tools .group.pair button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.file-tools .group.pair button:last-child {
+  border-radius: 0 4px 4px 0;
+  border-left: 0;
+}
+
 /* The target is part of the branch button. */
 #mode-branch {
   border-left: 0;
@@ -479,8 +496,67 @@ button[aria-disabled="true"] {
   background: light-dark(#ffffff, #0a0a0a);
 }
 
-/* The same gutter for both, so that the headings stand over the columns. */
+/* A container, so that a picture can be fitted to its height. */
+#rendered {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: light-dark(#ffffff, #0a0a0a);
+}
+
+#rendered.columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rendered-side {
+  min-width: 0;
+  padding: 0.75rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.columns .rendered-side + .rendered-side {
+  border-left: 1px solid var(--line);
+}
+
+.rendered-side p {
+  margin: 0;
+}
+
+.picture img {
+  max-width: 100%;
+  max-height: max(8rem, calc(100cqh - 4rem));
+  vertical-align: top;
+  /* Squares, which show where a picture lets through. */
+  background-color: light-dark(#ffffff, #3f3f46);
+  background-image: conic-gradient(
+    light-dark(#d4d4d8, #52525b) 25%,
+    transparent 0 50%,
+    light-dark(#d4d4d8, #52525b) 0 75%,
+    transparent 0
+  );
+  background-size: 16px 16px;
+}
+
+/* With no size of its own, it takes the room there is. */
+.picture img.unsized {
+  width: 100%;
+  height: max(8rem, calc(100cqh - 4rem));
+  object-fit: contain;
+}
+
+.picture-facts {
+  padding-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* The same gutter for all, so that the headings stand over the columns. */
 #code,
+#rendered,
 #sides {
   scrollbar-gutter: stable;
 }

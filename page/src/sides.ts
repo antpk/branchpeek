@@ -53,3 +53,14 @@ export function headings(
     ],
   };
 }
+
+/** The headings over the Rendered view's sides: a column each. */
+export function sideHeadings(
+  labels: Labels,
+  sides: readonly ("old" | "new")[],
+): Headings {
+  return {
+    columns: sides.length === 2,
+    items: sides.map((side) => ({ ...labels[side], sign: "" })),
+  };
+}

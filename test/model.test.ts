@@ -278,7 +278,7 @@ test("what is shown for a file", () => {
     message(text(""), { type: "too_large", size: 3145728, limit: 2097152 }),
     /3\.0 MiB.*limit is 2\.0 MiB/,
   );
-  assert.match(message({ type: "not_utf8" }, text("")), /UTF-8/);
+  assert.match(message({ type: "not_utf8", size: 1 }, text("")), /UTF-8/);
   assert.match(message(link("one"), link("two")), /from one to two/);
   assert.match(message(text(""), link("two")), /became a symbolic link/);
   assert.match(

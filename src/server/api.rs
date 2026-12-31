@@ -756,7 +756,9 @@ fn version_json(json: &mut String, version: &Version) {
             "{{\"type\":\"text\",\"text\":{}}}",
             Text(text.as_bytes())
         ),
-        Version::NotUtf8(_) => write!(json, "{{\"type\":\"not_utf8\"}}"),
+        Version::NotUtf8(bytes) => {
+            write!(json, "{{\"type\":\"not_utf8\",\"size\":{}}}", bytes.len())
+        }
         Version::Binary { size } => write!(json, "{{\"type\":\"binary\",\"size\":{size}}}"),
         Version::TooLarge { size, limit } => write!(
             json,

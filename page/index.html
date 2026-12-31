@@ -63,6 +63,14 @@
               <button id="previous-change" class="icon" type="button" aria-label="Previous change" title="Previous change (p)">↑</button>
               <button id="next-change" class="icon" type="button" aria-label="Next change" title="Next change (n)">↓</button>
             </span>
+            <span id="mode" class="group pair" hidden>
+              <button id="as-code" type="button" aria-pressed="true" title="Show the file as code (v)">Code</button>
+              <button id="as-rendered" type="button" aria-pressed="false" title="Show the file as it will look (v)">Rendered</button>
+            </span>
+            <span id="one-side" class="group pair" hidden>
+              <button id="side-old" type="button" aria-pressed="false">Old</button>
+              <button id="side-new" type="button" aria-pressed="true">New</button>
+            </span>
             <span class="group shown">
               <select id="view" aria-label="View" title="View: auto, side by side or one column (u)">
                 <option value="auto">Auto</option>
@@ -80,13 +88,16 @@
         <div id="sides" hidden></div>
         <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
         <section id="code" aria-label="File contents" tabindex="0" hidden></section>
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
+        <section id="rendered" aria-label="Rendered file" tabindex="0" hidden></section>
       </section>
     </main>
     <div id="keys-help" popover>
       <h2>Keys</h2>
       <dl>
-        <dt>n / p</dt><dd>Next or previous change, going on to the next file</dd>
+        <dt>n / p</dt><dd>Next or previous change, going on to the next file; in Rendered, the next file</dd>
         <dt>j / k</dt><dd>Next or previous changed file</dd>
+        <dt>v</dt><dd>Code or Rendered, for a picture</dd>
         <dt>u</dt><dd>View: auto, side by side, one column</dd>
         <dt>e</dt><dd>Whole file, or changes with their surroundings</dd>
         <dt>w</dt><dd>Wrap long lines</dd>

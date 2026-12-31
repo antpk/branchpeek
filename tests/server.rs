@@ -1794,7 +1794,7 @@ fn a_name_that_is_not_utf8_is_shown_escaped() {
     assert_eq!(files, r#""base":null,"files":[["a\\xffb","Nu"]]}"#);
     assert_eq!(
         file(&address, number, 0),
-        versions(MISSING, r#"{"type":"not_utf8"}"#)
+        versions(MISSING, r#"{"type":"not_utf8","size":2}"#)
     );
 }
 

@@ -4,7 +4,7 @@ import { createRunner, keepShown, STALE_TRIES } from "./fresh.ts";
 import { showHeader } from "./header.ts";
 import { setUpKeys } from "./keys.ts";
 import { type Pane, setUpPane } from "./pane.ts";
-import { loadSettings, saveSettings, setUpPanel } from "./panel.ts";
+import { loadPlace, loadSettings, saveSettings, setUpPanel } from "./panel.ts";
 import { sideLabels } from "./sides.ts";
 import { setText } from "./text.ts";
 import { setUpTree } from "./tree.ts";
@@ -33,6 +33,7 @@ const tree = setUpTree(
   settings.changesOnly,
   (chosen, empty) => void pane.showChosen(chosen, empty),
   (previous, next) => pane.steps(previous, next),
+  loadPlace(),
 );
 const loading = element("loading");
 const problem = element("problem");
@@ -178,6 +179,7 @@ setUpKeys(filter, {
   cycleView: pane.cycleView,
   toggleWhole: pane.toggleWhole,
   toggleWrap: pane.toggleWrap,
+  toggleRendered: pane.toggleRendered,
   toggleHelp: () => element("keys-help").togglePopover(),
   helpOpen: () => element("keys-help").matches(":popover-open"),
 });

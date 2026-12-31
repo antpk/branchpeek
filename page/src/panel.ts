@@ -1,5 +1,6 @@
 // The left panel's size: hidden or shown, and its width by drag or keys.
 
+import { type Place, parsePlace } from "./rendered.ts";
 import {
   clampWidth,
   MIN_WIDTH,
@@ -23,6 +24,25 @@ export function loadSettings(): Settings {
 export function saveSettings(settings: Settings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // No storage, or a full one.
+  }
+}
+
+/** Where a full reload of this page comes back to; kept for this tab only. */
+const placeKey = () => `branchpeek.place:${location.pathname}`;
+
+export function loadPlace(): Place | null {
+  try {
+    return parsePlace(sessionStorage.getItem(placeKey()));
+  } catch {
+    return null;
+  }
+}
+
+export function savePlace(place: Place): void {
+  try {
+    sessionStorage.setItem(placeKey(), JSON.stringify(place));
   } catch {
     // No storage, or a full one.
   }

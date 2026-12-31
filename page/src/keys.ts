@@ -12,6 +12,7 @@ export type Actions = {
   cycleView(): void;
   toggleWhole(): void;
   toggleWrap(): void;
+  toggleRendered(): void;
   toggleHelp(): void;
   /** Whether the list of keys is open: then only `?` and Escape act. */
   helpOpen(): boolean;
@@ -47,6 +48,7 @@ export function setUpKeys(filter: HTMLInputElement, actions: Actions): void {
       u: actions.cycleView,
       e: actions.toggleWhole,
       w: actions.toggleWrap,
+      v: actions.toggleRendered,
       "?": actions.toggleHelp,
     }[event.key];
     if (!action) return;

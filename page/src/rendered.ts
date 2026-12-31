@@ -1,0 +1,139 @@
+// The rules of the Rendered view: which files have one, which sides it shows,
+// what it says, and where a reload comes back to. Pure.
+
+import type { Entry, Version } from "./model.ts";
+import { byteSize, shortCommit } from "./view.ts";
+
+export type Side = "old" | "new";
+/** Each kind has one renderer module in renderers/. */
+export type Kind = "picture";
+
+/** The same names as the server sends the bytes of. */
+const KINDS: [Kind, RegExp][] = [
+  ["picture", /\.(png|jpe?g|gif|webp|avif|ico|svg)$/i],
+];
+
+/** How a file of this name is rendered, or null: then it is only code. */
+export function renderKind(path: string): Kind | null {
+  return KINDS.find(([, name]) => name.test(path))?.[0] ?? null;
+}
+
+export function sidesOf(entry: Entry): Side[] {
+  if (entry.state === "new") return ["new"];
+  if (entry.state === "deleted") return ["old"];
+  if (entry.state === "unchanged" && !entry.conflicted) return ["new"];
+  return ["old", "new"];
+}
+
+export function sidePath(entry: Entry, side: Side): string {
+  return side === "old" ? (entry.oldPath ?? entry.path) : entry.path;
+}
+
+export function bytesRoute(
+  snapshot: number,
+  number: number,
+  side: Side,
+): string {
+  return `bytes/${snapshot}/${number}/${side}`;
+}
+
+export const BROKEN_PICTURE =
+  "This cannot be shown as a picture: the file does not hold one, or it is broken.";
+export const LARGE_PICTURE = "Too large to show.";
+
+/**
+ * What to do with one side of a picture: say a sentence, or ask for its bytes.
+ * `svg` is the text of an SVG, where there is one.
+ */
+export function pictureSide(
+  path: string,
+  version: Version,
+): { sentence: string } | { size: number; svg: string | null } {
+  const say = (sentence: string) => ({ sentence });
+  switch (version.type) {
+    case "missing":
+      return say("Not there on this side.");
+    case "symlink":
+      return say(`A symbolic link to ${version.target}, not a picture.`);
+    case "submodule":
+      return say(
+        version.commit === null
+          ? "A submodule, not a picture."
+          : `A submodule at commit ${shortCommit(version.commit)}, not a picture.`,
+      );
+    case "too_large":
+      return say(
+        `Too large to show: ${byteSize(version.size)}, and the limit is ${byteSize(version.limit)}.`,
+      );
+  }
+  if (version.type === "text" && version.text === "") return say("Empty file.");
+  if (renderKind(path) !== "picture") return say("Not a picture by its name.");
+  if (version.type === "text") {
+    return {
+      size: new TextEncoder().encode(version.text).length,
+      svg: /\.svg$/i.test(path) ? version.text : null,
+    };
+  }
+  return { size: version.size, svg: null };
+}
+
+/** A width or height that does not depend on where the picture is put. */
+const LENGTH =
+  /^\s*\+?(\d*\.)?\d+(e[+-]?\d+)?(px|pt|pc|cm|mm|q|in|em|ex)?\s*$/i;
+
+/** Whether the outermost element of an SVG gives it a size of its own. */
+export function svgHasSize(text: string): boolean {
+  const bare = text.replace(/<!--[\s\S]*?-->/g, "");
+  const root = /<(?:[\w-]+:)?svg(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>/.exec(
+    bare,
+  )?.[1];
+  const fixed = (name: string) => {
+    const found = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])(.*?)\\1`).exec(
+      root ?? "",
+    )?.[2];
+    return (
+      found !== undefined && LENGTH.test(found) && Number.parseFloat(found) > 0
+    );
+  };
+  return fixed("width") && fixed("height");
+}
+
+/** The words under a picture. Null dimensions: it has no size of its own. */
+export function pictureFacts(
+  pixels: { width: number; height: number } | null,
+  size: number,
+): string {
+  const first = pixels
+    ? `${pixels.width} × ${pixels.height} pixels`
+    : "No fixed size";
+  return `${first} · ${byteSize(size)}`;
+}
+
+/** What a full reload of the page comes back to. Never a file's contents. */
+export type Place = {
+  path: string;
+  deleted: boolean;
+  /** How far the Rendered view is scrolled, in pixels. */
+  scroll: number;
+  /** The side shown where there is room for one. */
+  side: Side;
+};
+
+export function parsePlace(text: string | null): Place | null {
+  try {
+    const value = JSON.parse(text ?? "null") as Record<string, unknown> | null;
+    if (typeof value?.path !== "string") return null;
+    const { path, deleted, scroll, side } = value;
+    return {
+      path,
+      deleted: deleted === true,
+      scroll:
+        typeof scroll === "number" && Number.isFinite(scroll) && scroll > 0
+          ? scroll
+          : 0,
+      side: side === "old" ? "old" : "new",
+    };
+  } catch {
+    return null;
+  }
+}
