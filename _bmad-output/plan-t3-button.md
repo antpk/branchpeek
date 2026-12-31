@@ -60,6 +60,8 @@ All use a test state folder and port, and a throwaway T3 Code project, action an
 
 Decided: no listen-and-move. The starting command takes the lock, binds and listens first, and hands both to the server it starts, so an early connection waits instead of being refused. This cannot help a tab that arrives before the command runs.
 
+Built: the starting command listens first. Time from command start to listening, same method, 30 runs: median 21.3 ms before (20.4 to 22.2), 1.7 ms after (1.2 to 2.0). Second press round with this build: not yet run.
+
 ## Done when
 
 From a second machine, one click opens the right branch, never the previous branch. Only the first click after a restart may show an error page, and Reload then works. The guides say so.
