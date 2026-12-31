@@ -134,7 +134,8 @@ function removeLinks(root: DocumentFragment): void {
       }
     }
   }
-  // Each is replaced by what it holds, the innermost last.
+  // Each is replaced by what it holds, outer ones first: the list is fixed, so
+  // a link inside another is still reached after it has moved.
   for (const link of root.querySelectorAll("a")) {
     link.replaceWith(...link.childNodes);
   }

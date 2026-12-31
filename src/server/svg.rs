@@ -218,7 +218,7 @@ fn attribute(element: &mut Element, name: &[u8], value: &[u8]) {
                 element.refs.push((Kind::Copy, id));
             }
         }
-        b"d" | b"points" => element.vertices = corners(value),
+        b"d" | b"points" => element.vertices = element.vertices.max(corners(value)),
         b"style" => {
             for declaration in uncommented(value).split(|&b| b == b';') {
                 references(declaration, &mut element.refs);
@@ -260,10 +260,9 @@ fn decoded(value: &[u8]) -> Vec<u8> {
     let mut rest = value;
     while let Some(&first) = rest.first() {
         rest = &rest[1..];
-        let semicolon = rest.iter().take(12).position(|&b| b == b';');
-        let found = semicolon.and_then(|at| Some((character(&rest[..at])?, at)));
+        let found = (first == b'&').then(|| reference(rest)).flatten();
         match found {
-            Some((c, at)) if first == b'&' => {
+            Some((c, at)) => {
                 out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
                 rest = &rest[at + 1..];
             }
@@ -271,6 +270,23 @@ fn decoded(value: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The character a reference names, from after its `&`, and where its `;` is.
+fn reference(rest: &[u8]) -> Option<(char, usize)> {
+    // A number may have any count of leading zeros, so they are passed over.
+    let prefix = match rest {
+        [b'#', b'x', ..] => 2,
+        [b'#', ..] => 1,
+        _ => 0,
+    };
+    let zeros = match prefix {
+        0 => 0,
+        _ => rest[prefix..].iter().take_while(|&&b| b == b'0').count(),
+    };
+    let from = prefix + zeros;
+    let at = from + rest[from..].iter().take(12).position(|&b| b == b';')?;
+    Some((character(&rest[..at])?, at))
 }
 
 fn character(name: &[u8]) -> Option<char> {
@@ -357,7 +373,10 @@ fn unescaped(css: &[u8]) -> Vec<u8> {
             .and_then(char::from_u32);
         out.extend_from_slice(c.unwrap_or('\u{fffd}').encode_utf8(&mut [0; 4]).as_bytes());
         rest = &rest[hex..];
-        if rest.first().is_some_and(u8::is_ascii_whitespace) {
+        // One space ends the escape, and a line's end counts as one.
+        if rest.starts_with(b"\r\n") {
+            rest = &rest[2..];
+        } else if rest.first().is_some_and(u8::is_ascii_whitespace) {
             rest = &rest[1..];
         }
     }
@@ -659,6 +678,7 @@ mod tests {
             |n| format!("<svg:use href=\"&#35;a{n}\"/>"),
             |n| format!("<use href=\"&#x23;&#x61;{n}\"/>"),
             |n| format!("<use data-x=\"a>b\" href = \" #a{n} \"></use>"),
+            |n| format!("<use href=\"&#000000000000035;&#x0000000000000061;{n}\"/>"),
         ] {
             assert!(!drawn(&uses(9, one)), "{}", one(0));
             assert!(drawn(&uses(3, one)), "{}", one(0));
@@ -697,6 +717,21 @@ mod tests {
             assert!(!drawn(&bomb(9)), "{one}");
             assert!(drawn(&bomb(2)), "{one}");
         }
+    }
+
+    #[test]
+    fn the_longer_of_a_path_and_its_points_counts() {
+        let path = format!("M0 0{}", " L1 1".repeat(1000));
+        let body = format!(
+            "<marker id=\"m\">{}</marker><path d=\"{path}\" points=\"\" marker-mid=\"url(#m)\"/>",
+            "<rect/>".repeat(1000)
+        );
+        assert!(!drawn(&body));
+    }
+
+    #[test]
+    fn an_escape_takes_a_whole_line_end() {
+        assert_eq!(unescaped(b"u\\72\r\nl"), b"url");
     }
 
     #[test]

@@ -344,7 +344,8 @@ export function setUpPane(
     // Hiding the area would drop the focus it has, or has inside it.
     const focused =
       code.contains(document.activeElement) ||
-      area.contains(document.activeElement);
+      area.contains(document.activeElement) ||
+      oneSide.contains(document.activeElement);
     const next = rendering() ? area : code;
     if (focused) {
       surface(next);
@@ -689,7 +690,10 @@ export function setUpPane(
     "scroll",
     (event) => {
       if (!place || rendered.sides().length === 0) return;
-      place.scroll = (event.target as HTMLElement).scrollTop;
+      // Only what holds the reading place: not a wide block inside a document.
+      const from = event.target as HTMLElement;
+      if (from !== area && !from.classList.contains("sheet")) return;
+      place.scroll = from.scrollTop;
       savePlace(place);
     },
     true,

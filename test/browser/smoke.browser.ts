@@ -62,6 +62,7 @@ function readme(word: string): string {
     `| ${word} apple | 3 |`,
     "",
     mermaid("flowchart LR", `  A[${word}] --> B[Done]`),
+    `${fence}text\n${"made-up ".repeat(60)}\n${fence}\n`,
     ...Array.from({ length: 80 }, (_, i) => `Made-up paragraph ${i}.\n`),
   ].join("\n");
 }
@@ -104,6 +105,28 @@ const HEAVY: Record<string, string> = {
   "heavy-d.mmd": blocks("d"),
   "heavy-light.mmd": "flowchart LR\n  A --> B\n",
 };
+
+/** Files that cannot be shown whole, each with the sentence that says so. */
+function limits(): Record<string, string> {
+  const uses = Array.from(
+    { length: 9 },
+    (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`,
+  );
+  return {
+    "limit-faulty.mmd": "flowchart LR\n  A --> --> [\n",
+    "limit-oversized.mmd": [
+      "flowchart LR",
+      ...Array.from({ length: 700 }, (_, i) => `  A${i} --> B`),
+      "",
+    ].join("\n"),
+    "limit-rows.csv": [
+      "name,amount",
+      ...Array.from({ length: 1005 }, (_, i) => `item ${i},${i}`),
+      "",
+    ].join("\n"),
+    "limit-complex.svg": `<svg xmlns="http://www.w3.org/2000/svg"><g id="a0"><rect/></g>${uses.join("")}<use href="#a9"/></svg>\n`,
+  };
+}
 
 /** Everything here would leave a mark or ask `trap` if it ran or loaded. */
 function hostile(trap: string): Record<string, string> {
@@ -218,6 +241,7 @@ async function repository(root: string, trap: string): Promise<void> {
     "app.ts": "export const greeting = 'new made-up sample';\n",
     ...hostile(trap),
     ...HEAVY,
+    ...limits(),
   });
   commit();
 }
@@ -286,6 +310,9 @@ const EXPECTED: ((text: string, url: string) => boolean)[] = [
   // page's `style-src 'self'` refuses them on purpose; page/src/style.css holds
   // the theme's colours instead, and test/page.test.ts keeps those equal.
   (text, url) => INLINE_STYLE.test(text) && url.endsWith("/main.js"),
+  // The too-complex drawing: the server answers 422, as a picture and again
+  // when the page asks why.
+  (text, url) => PICTURE_ADDRESS.test(url) && text.includes("status of 422"),
   // The hostile diagram's image shape: Mermaid loads the picture to measure it,
   // and the frame's `img-src data:` refuses.
   (text, url) =>
@@ -453,6 +480,18 @@ async function scenario(
     "Object.values(sessionStorage).some((v) => v.includes('\"scroll\":700'))",
     "the place to be stored",
   );
+  // A wide block scrolled sideways leaves the reading place alone.
+  await page.evaluate(`new Promise((done) => {
+    const pre = [...document.querySelectorAll('#rendered pre')].find((p) => p.scrollWidth > p.clientWidth);
+    pre.addEventListener('scroll', () => done(), { once: true });
+    pre.scrollLeft = 100;
+  })`);
+  assert.ok(
+    await page.evaluate(
+      "Object.values(sessionStorage).some((v) => v.includes('\"scroll\":700'))",
+    ),
+    "a code block's scroll is not the reading place",
+  );
   await page.reload();
   await page.waitFor(
     `document.getElementById('file-path').textContent === 'README.md'
@@ -461,6 +500,7 @@ async function scenario(
     "the same file, Rendered, at the same place",
   );
 
+  await limited(browser);
   await rapidSwitching(browser);
   await hiddenWhileDrawn(browser);
 
@@ -550,6 +590,32 @@ async function hiddenCode({ page }: Browser) {
     ),
     "the view's select shares the row of Old and New",
   );
+  const hidden =
+    "[...document.querySelectorAll('#rendered .rendered-side')].map((s) => s.hidden)";
+  await click(
+    { page } as Browser,
+    "document.getElementById('side-old')",
+    "Old",
+  );
+  assert.deepEqual(await page.evaluate(hidden), [false, true], "only old");
+  await click(
+    { page } as Browser,
+    "document.getElementById('side-new')",
+    "New",
+  );
+  assert.deepEqual(await page.evaluate(hidden), [true, false], "only new");
+  // Another file takes Old and New away; the focus on them must not be lost.
+  await page.evaluate(`(() => {
+    document.getElementById('side-new').focus();
+    document.getElementById('next-file').click();
+  })()`);
+  assert.match(
+    await page.evaluate("document.activeElement.id"),
+    /^(rendered|code)$/,
+    "the focus stays on the file",
+  );
+  await choose({ page } as Browser, "data.csv");
+  await page.waitFor("document.querySelector('#rendered .sheet')", "the table");
   await page.look(1400, "light");
   await page.waitFor("document.getElementById('one-side').hidden");
   await page.evaluate("document.getElementById('as-code').click()");
@@ -580,6 +646,39 @@ async function hiddenCode({ page }: Browser) {
   await page.evaluate("document.getElementById('whole').click()");
   await page.evaluate("document.getElementById('as-rendered').click()");
   await page.waitFor("document.querySelector('#rendered .sheet')", "Rendered");
+}
+
+/** What cannot be drawn says why, and what can be shown of it still is. */
+async function limited(browser: Browser) {
+  const { page } = browser;
+  for (const [name, sentence] of [
+    ["limit-faulty.mmd", "This diagram could not be drawn."],
+    ["limit-oversized.mmd", "This diagram is too large to draw."],
+  ] as const) {
+    await choose(browser, name);
+    await page.waitFor(
+      `document.querySelector('#rendered .diagram-note')?.textContent === ${JSON.stringify(sentence)}
+        && document.querySelector('#rendered .diagram-source').getClientRects().length > 0
+        && !document.querySelector('#rendered iframe')`,
+      `the source of ${name} and why`,
+    );
+  }
+  await choose(browser, "limit-rows.csv");
+  await page.waitFor(
+    "document.querySelectorAll('#rendered .sheet tbody tr').length === 1000",
+    "1,000 rows",
+  );
+  assert.match(
+    await page.evaluate(
+      "document.querySelector('#rendered .rendered-note').textContent",
+    ),
+    /1,000/,
+  );
+  await choose(browser, "limit-complex.svg");
+  await page.waitFor(
+    "document.querySelector('#rendered').textContent.includes('This drawing is too complex to show.')",
+    "why the drawing is not shown",
+  );
 }
 
 /** Removed frames do not keep the last diagram waiting for ever. */

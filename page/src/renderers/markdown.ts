@@ -438,19 +438,18 @@ async function loadPictures(page: Page, signal: AbortSignal): Promise<void> {
   const listed = sideFiles(files, page.side);
   // One request for each file, however often the document shows it.
   const asked = new Map<number, ReturnType<typeof loadPicture>>();
-  let count = 0;
   const all = page.pictures.map(async (picture) => {
     const found = pictureTarget(picture.href, page.from, files, listed);
     if ("instead" in found) {
       instead(picture, found.instead);
       return;
     }
-    if (++count > MAX_PICTURES) {
-      instead(picture, "Too many pictures to load this one.");
-      return;
-    }
     let load = asked.get(found.number);
     if (!load) {
+      if (asked.size >= MAX_PICTURES) {
+        instead(picture, "Too many pictures to load this one.");
+        return;
+      }
       load = loadPicture(bytesRoute(snapshot, found.number, page.side), signal);
       asked.set(found.number, load);
     }
