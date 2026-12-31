@@ -39,6 +39,14 @@ pub enum Data<'a> {
     List(Option<&'a str>),
     /// One file of a list: the list's number and the file's position in it.
     File(&'a str, &'a str),
+    /// The bytes of one side of such a file.
+    Bytes(&'a str, &'a str, Side),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Old,
+    New,
 }
 
 /// The route of a target, and whether the target holds the right key.
@@ -88,6 +96,8 @@ fn data(rest: &str) -> Option<Data<'_>> {
         ["list"] => Some(Data::List(None)),
         ["list", target] => Some(Data::List(Some(target))),
         ["file", list, file] => Some(Data::File(list, file)),
+        ["bytes", list, file, "old"] => Some(Data::Bytes(list, file, Side::Old)),
+        ["bytes", list, file, "new"] => Some(Data::Bytes(list, file, Side::New)),
         _ => None,
     }
 }
@@ -270,6 +280,17 @@ mod tests {
             ("/f/ab/list/6d", Route::Data("ab", Data::List(Some("6d")))),
             ("/f/ab/file/1/2", Route::Data("ab", Data::File("1", "2"))),
             ("/f/ab/file/1", Route::Missing),
+            (
+                "/f/ab/bytes/1/2/old",
+                Route::Data("ab", Data::Bytes("1", "2", Side::Old)),
+            ),
+            (
+                "/f/ab/bytes/1/2/new",
+                Route::Data("ab", Data::Bytes("1", "2", Side::New)),
+            ),
+            ("/f/ab/bytes/1/2", Route::Missing),
+            ("/f/ab/bytes/1/2/both", Route::Missing),
+            ("/f/ab/bytes/1/2/new/", Route::Missing),
             ("/f/ab/list/6d/x", Route::Missing),
             ("", Route::Missing),
             ("/open/", Route::Missing),

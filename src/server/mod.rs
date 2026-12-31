@@ -30,6 +30,7 @@ mod api;
 pub mod client;
 pub mod entrance;
 pub mod http;
+mod image;
 mod pages;
 pub mod state;
 
@@ -284,12 +285,13 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             return Response::empty(Status::NotFound);
         }
     };
-    response.unwrap_or_else(|| Response {
-        status: Status::NotFound,
-        ..Response::content(
+    response.unwrap_or_else(|| {
+        let mut response = Response::content(
             TEXT,
             "This folder is not open. Run `branchpeek` in that folder, then reload.\n",
-        )
+        );
+        response.status = Status::NotFound;
+        response
     })
 }
 

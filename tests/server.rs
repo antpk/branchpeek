@@ -1730,3 +1730,143 @@ fn a_name_that_is_not_utf8_is_shown_escaped() {
         versions(MISSING, r#"{"type":"not_utf8"}"#)
     );
 }
+
+/// A response whose body may be any bytes.
+fn raw(address: &Address, name: &str) -> (u16, String, Vec<u8>) {
+    let path = format!("{}{name}", address.path);
+    let mut stream = tab(&Address {
+        port: address.port,
+        path,
+    });
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).unwrap();
+    let at = bytes.windows(4).position(|four| four == b"\r\n\r\n");
+    let at = at.expect("a whole head");
+    let head = String::from_utf8(bytes[..at].to_vec()).unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, head, bytes[at + 4..].to_vec())
+}
+
+/// Something that begins as a PNG does, and holds a NUL and bytes that are not
+/// text. Marks keep files too unlike to be taken for moves.
+fn png(mark: u8) -> Vec<u8> {
+    [&b"\x89PNG\r\n\x1a\n\0\0\xff"[..], &[mark; 64]].concat()
+}
+
+#[track_caller]
+fn has(head: &str, line: &str) {
+    assert!(head.lines().any(|found| found == line), "{line}: {head}");
+}
+
+#[track_caller]
+fn picture(address: &Address, name: &str, kind: &str, content: &[u8]) {
+    let (status, head, body) = raw(address, name);
+    assert_eq!(status, 200, "{name}: {head}");
+    has(&head, &format!("Content-Type: {kind}"));
+    has(
+        &head,
+        "Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    );
+    has(&head, "X-Content-Type-Options: nosniff");
+    has(&head, "Cross-Origin-Resource-Policy: same-origin");
+    assert_eq!(head.matches("Content-Security-Policy").count(), 1, "{head}");
+    assert_eq!(body, content, "{name}");
+}
+
+#[track_caller]
+fn no_picture(address: &Address, name: &str) {
+    let (status, head, body) = raw(address, name);
+    assert_eq!(status, 404, "{name}: {head}");
+    assert!(body.is_empty(), "{name}");
+    assert!(head.contains("script-src 'self'"), "{head}");
+}
+
+#[test]
+fn the_bytes_of_a_picture_are_sent_from_either_side() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("pictures");
+    let write = |name: &str, content: &[u8]| fs::write(folder.join(name), content).unwrap();
+    let svg = |colour: &str| format!("<svg fill=\"{colour}\"/>\n").into_bytes();
+    write("a.PNG", &png(1));
+    write("b.svg", &svg("red"));
+    write("c-gone.png", &png(2));
+    write("d-old.png", &png(3));
+    write("e.txt", &png(4));
+    write("f-page.png", b"<!doctype html><script>1</script>\n");
+    std::os::unix::fs::symlink("a.PNG", folder.join("g-link.png")).unwrap();
+    commit_all(&folder);
+    write("a.PNG", &png(5));
+    write("b.svg", &svg("blue"));
+    fs::remove_file(folder.join("c-gone.png")).unwrap();
+    fs::rename(folder.join("d-old.png"), folder.join("d-renamed.png")).unwrap();
+    write("h-new.png", &png(6));
+    let address = sandbox.open(&folder);
+
+    let (number, files) = list(&address, "list");
+    assert!(
+        files.ends_with(
+            "\"files\":[[\"a.PNG\",\"M\"],[\"b.svg\",\"M\"],[\"c-gone.png\",\"D\"],\
+             [\"d-renamed.png\",\"Ru\",\"d-old.png\"],\"e.txt\",\"f-page.png\",\
+             [\"g-link.png\",\".l\"],[\"h-new.png\",\"Nu\"]]}"
+        ),
+        "{files}"
+    );
+    let at = |rest: &str| format!("bytes/{number}/{rest}");
+    picture(&address, &at("0/old"), "image/png", &png(1));
+    picture(&address, &at("0/new"), "image/png", &png(5));
+    picture(&address, &at("1/old"), "image/svg+xml", &svg("red"));
+    picture(&address, &at("1/new"), "image/svg+xml", &svg("blue"));
+    picture(&address, &at("2/old"), "image/png", &png(2));
+    picture(&address, &at("3/old"), "image/png", &png(3));
+    picture(&address, &at("3/new"), "image/png", &png(3));
+    picture(&address, &at("7/new"), "image/png", &png(6));
+    for rest in [
+        "2/new", "7/old", "4/old", "4/new", "5/old", "5/new", "6/old", "6/new",
+    ] {
+        no_picture(&address, &at(rest));
+    }
+    // Only these two sides are routes.
+    for rest in ["0/both", "0", "0/new/x"] {
+        no_picture(&address, &at(rest));
+    }
+    for rest in ["8/new", "x/new"] {
+        refused(&address, &at(rest), 409, "stale");
+    }
+
+    // Without the key, and through another folder's address.
+    let wrong = address.path.replace(address.key(), &"0".repeat(32));
+    let reply = get(address.port, &format!("{wrong}{}", at("0/new")));
+    assert_eq!((reply.status, &*reply.body), (404, ""));
+    let other = sandbox.open(&sandbox.folder("elsewhere"));
+    refused(&other, &at("0/new"), 409, "stale");
+
+    // A link that took a listed file's place is not followed.
+    fs::remove_file(folder.join("h-new.png")).unwrap();
+    std::os::unix::fs::symlink("a.PNG", folder.join("h-new.png")).unwrap();
+    refused(&address, &at("7/new"), 409, "stale");
+    // Nor is a file served that changed since the list.
+    write("a.PNG", &png(7));
+    refused(&address, &at("0/new"), 409, "stale");
+    refused(&address, &at("0/old"), 409, "stale");
+}
+
+#[test]
+fn a_picture_too_large_to_show_sends_no_bytes() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("large");
+    let mut large = png(1);
+    large.resize(2 * 1024 * 1024 + 1, 0);
+    fs::write(folder.join("large.png"), &large).unwrap();
+    commit_all(&folder);
+    large.truncate(2 * 1024 * 1024);
+    fs::write(folder.join("large.png"), &large).unwrap();
+    let address = sandbox.open(&folder);
+    let (number, _) = list(&address, "list");
+    refused(&address, &format!("bytes/{number}/0/old"), 422, "too_large");
+    picture(
+        &address,
+        &format!("bytes/{number}/0/new"),
+        "image/png",
+        &large,
+    );
+}

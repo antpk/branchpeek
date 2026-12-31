@@ -231,9 +231,16 @@ impl Status {
 
 // `style-src-attr 'unsafe-inline'`: the diff component writes token colours and
 // grid spans as `style` attributes. Style elements stay limited to our own.
-const SECURITY_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; \
 style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
-frame-ancestors 'none'\r\n\
+frame-ancestors 'none'";
+
+/// For bytes from the repository: opened by itself, such a response runs
+/// nothing and loads nothing.
+const FILE_POLICY: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+/// Sent with every response, next to its policy.
+const SECURITY_HEADERS: &str = "\
 X-Content-Type-Options: nosniff\r\n\
 Cache-Control: no-store\r\n\
 Referrer-Policy: no-referrer\r\n\
@@ -248,6 +255,8 @@ pub struct Response {
     /// Where a [`Status::SeeOther`] goes. Never taken from a request.
     pub location: Option<String>,
     pub body: Vec<u8>,
+    /// The `Content-Security-Policy`.
+    policy: &'static str,
 }
 
 impl Response {
@@ -258,6 +267,15 @@ impl Response {
             content_type: None,
             location: None,
             body: Vec::new(),
+            policy: PAGE_POLICY,
+        }
+    }
+
+    /// A file of the repository as it is.
+    pub fn file(content_type: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            policy: FILE_POLICY,
+            ..Self::content(content_type, body)
         }
     }
 
@@ -278,8 +296,9 @@ impl Response {
 
     fn bytes(&self) -> Vec<u8> {
         let mut head = format!(
-            "HTTP/1.1 {}\r\n{SECURITY_HEADERS}Connection: close\r\nContent-Length: {}\r\n",
+            "HTTP/1.1 {}\r\nContent-Security-Policy: {}\r\n{SECURITY_HEADERS}Connection: close\r\nContent-Length: {}\r\n",
             self.status.line(),
+            self.policy,
             self.body.len()
         );
         if let Some(content_type) = self.content_type {
