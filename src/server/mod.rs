@@ -270,6 +270,11 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             "text/javascript; charset=utf-8",
             crate::OPEN_JS,
         )),
+        Route::Diagram => Some(Response::frame(
+            HTML,
+            crate::DIAGRAM_HTML_GZ,
+            crate::DIAGRAM_CSP,
+        )),
         Route::Opening => Some(Response::content(HTML, pages::opening())),
         Route::List => {
             // Taken first, so that the state is not held while the list is made.

@@ -15,6 +15,8 @@ pub enum Route<'a> {
     Style,
     Licences,
     OpenScript,
+    /// The frame that draws a diagram. It holds no secret.
+    Diagram,
     /// The entrance: the page that says it is opening, then what its script
     /// asks: where to go, and, after a list, the next click. The number is as
     /// sent.
@@ -57,6 +59,7 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         "/style.css" => Some(Route::Style),
         "/licenses.txt" => Some(Route::Licences),
         "/open.js" => Some(Route::OpenScript),
+        "/diagram" => Some(Route::Diagram),
         _ => None,
     };
     if let Some(route) = open {
@@ -265,6 +268,7 @@ mod tests {
         assert_eq!(route("/style.css", key), (Route::Style, false));
         assert_eq!(route("/licenses.txt", key), (Route::Licences, false));
         assert_eq!(route("/open.js", key), (Route::OpenScript, false));
+        assert_eq!(route("/diagram", key), (Route::Diagram, false));
         for (rest, expected) in [
             ("/", Route::List),
             ("/?a=/b", Route::List),
@@ -301,7 +305,15 @@ mod tests {
             let target = format!("/{k}{rest}");
             assert_eq!(route(&target, key), (expected, true), "{rest}");
         }
-        for target in ["/", "/open", "/x/open", "/x/enter", "//open", "/main.js/"] {
+        for target in [
+            "/",
+            "/open",
+            "/x/open",
+            "/x/enter",
+            "//open",
+            "/main.js/",
+            "/diagram/",
+        ] {
             assert_eq!(route(target, key), (Route::Missing, false), "{target}");
         }
     }

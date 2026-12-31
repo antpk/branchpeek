@@ -8,6 +8,11 @@ pub const MAIN_JS: &str = include_str!("../page/dist/main.js");
 pub const OPEN_JS: &str = include_str!("../page/dist/open.js");
 /// The style sheet that [`INDEX_HTML`] and the server's own pages load.
 pub const STYLE_CSS: &str = include_str!("../page/dist/style.css");
+/// The page of the frame that draws a Mermaid diagram, its script inside,
+/// compressed with gzip.
+pub const DIAGRAM_HTML_GZ: &[u8] = include_bytes!("../page/dist/diagram.html.gz");
+/// The content security policy of [`DIAGRAM_HTML_GZ`], which names its script.
+pub const DIAGRAM_CSP: &str = include_str!("../page/dist/diagram.csp");
 /// The licence notices of the program and of what is inside it.
 pub const NOTICES: &str = include_str!("../page/dist/notices.txt");
 

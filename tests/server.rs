@@ -524,6 +524,7 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
         "script-src 'self'",
         "style-src 'self'; style-src-attr 'unsafe-inline';",
         "connect-src 'self'",
+        "frame-src 'self'",
         "frame-ancestors 'none'",
         "X-Content-Type-Options: nosniff",
         "Cache-Control: no-store",
@@ -1337,6 +1338,72 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
         assert!(receive(&stream).is_none());
     }
     assert_eq!(address.facts(), facts_of(&folder));
+}
+
+#[test]
+fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("drawn");
+    let address = sandbox.open(&folder);
+    let port = address.port;
+    let at = |path: &str| Address {
+        port,
+        path: path.to_owned(),
+    };
+
+    let (status, head, body) = raw(&at("/diagram"), "");
+    assert_eq!(status, 200, "{head}");
+    has(&head, "Content-Type: text/html; charset=utf-8");
+    has(&head, "Content-Encoding: gzip");
+    has(
+        &head,
+        &format!("Content-Security-Policy: {}", branchpeek::DIAGRAM_CSP),
+    );
+    has(&head, "X-Content-Type-Options: nosniff");
+    has(&head, "Referrer-Policy: no-referrer");
+    has(&head, "X-Frame-Options: SAMEORIGIN");
+    assert_eq!(head.matches("Content-Security-Policy").count(), 1, "{head}");
+    assert_eq!(head.matches("X-Frame-Options").count(), 1, "{head}");
+    assert_eq!(body, branchpeek::DIAGRAM_HTML_GZ);
+    let policy = branchpeek::DIAGRAM_CSP;
+    for part in [
+        "default-src 'none'; script-src 'sha256-",
+        "frame-ancestors 'self'",
+        "sandbox allow-scripts",
+    ] {
+        assert!(policy.contains(part), "{part}: {policy}");
+    }
+    assert!(!policy.contains("allow-same-origin"), "{policy}");
+
+    // Every other response stays as it was.
+    for path in [
+        address.path.as_str(),
+        "/main.js",
+        "/style.css",
+        "/licenses.txt",
+        "/diagram/",
+    ] {
+        let (_, head, _) = raw(&at(path), "");
+        has(&head, "X-Frame-Options: DENY");
+        assert!(head.contains("frame-ancestors 'none'"), "{path}: {head}");
+        assert!(!head.contains("Content-Encoding"), "{path}: {head}");
+    }
+
+    // The request checks are those of any address without the key.
+    let framed = |site: &str| {
+        let request = format!(
+            "GET /diagram HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
+             Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: iframe\r\n\r\n"
+        );
+        let mut stream = connect(port);
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut head = [0; 12];
+        stream.read_exact(&mut head).unwrap();
+        String::from_utf8_lossy(&head).into_owned()
+    };
+    assert_eq!(framed("same-origin"), "HTTP/1.1 200");
+    assert_eq!(framed("cross-site"), "HTTP/1.1 403");
+    assert_eq!(framed("same-site"), "HTTP/1.1 403");
 }
 
 #[test]

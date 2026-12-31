@@ -3,8 +3,10 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { build, type Plugin } from "esbuild";
 import { LANGUAGES } from "../page/src/highlight.ts";
+import { diagramDocument } from "./diagram.ts";
 import { notices } from "./notices.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -57,6 +59,22 @@ const standIns: Plugin = {
   },
 };
 
+// Maths in a diagram's label is not supported: KaTeX is large and has an open
+// advisory.
+const noMaths: Plugin = {
+  name: "no-maths",
+  setup(builder) {
+    builder.onResolve({ filter: /^katex(\/|$)/ }, () => ({
+      path: "katex",
+      namespace: "stand-in",
+    }));
+    builder.onLoad({ filter: /^katex$/, namespace: "stand-in" }, () => ({
+      contents: "export default undefined;",
+      loader: "js",
+    }));
+  },
+};
+
 function typeCheck(): void {
   const tsc = join(root, "node_modules/typescript/bin/tsc");
   const result = spawnSync(
@@ -94,21 +112,53 @@ if (
 ) {
   throw new Error("open.js must hold only our own code");
 }
-// Whole files: nothing may be left for the page to fetch from elsewhere.
-const outside = Object.values(result.metafile.outputs).flatMap(
-  (o) => o.imports,
+// The Mermaid frame's script: one file, which goes inside its HTML.
+const diagram = await build({
+  absWorkingDir: root,
+  entryPoints: ["page/diagram/main.ts"],
+  outfile: "page/dist/diagram.js",
+  write: false,
+  bundle: true,
+  format: "iife",
+  target: "es2022",
+  minify: true,
+  legalComments: "none",
+  define: { "process.env.NODE_ENV": '"production"' },
+  plugins: [noMaths],
+  metafile: true,
+  logLevel: "warning",
+});
+const outputs = [result, diagram].flatMap((built) =>
+  Object.values(built.metafile.outputs),
 );
+// Whole files: nothing may be left for the page to fetch from elsewhere.
+const outside = outputs.flatMap((o) => o.imports);
 if (outside.length > 0) {
   throw new Error(
     `not in the bundle: ${outside.map((i) => i.path).join(", ")}`,
   );
 }
-const inputs = Object.values(result.metafile.outputs)
-  .flatMap((output) => Object.entries(output.inputs))
-  .filter(
-    ([path, { bytesInOutput }]) => bytesInOutput > 0 && !path.includes(":"),
-  )
-  .map(([path]) => path);
+const inputs = [
+  ...new Set(
+    outputs
+      .flatMap((output) => Object.entries(output.inputs))
+      .filter(
+        ([path, { bytesInOutput }]) => bytesInOutput > 0 && !path.includes(":"),
+      )
+      .map(([path]) => path),
+  ),
+];
+const script = diagram.outputFiles[0];
+if (!script || diagram.outputFiles.length !== 1) {
+  throw new Error("the diagram script must be one file");
+}
+const frame = diagramDocument(script.text);
+// The same bytes for the same input: the header holds no time or name.
+writeFileSync(
+  join(dist, "diagram.html.gz"),
+  gzipSync(frame.html, { level: 9 }),
+);
+writeFileSync(join(dist, "diagram.csp"), frame.policy);
 writeFileSync(join(dist, "notices.txt"), await notices(root, inputs));
 copyFileSync(join(page, "index.html"), join(dist, "index.html"));
 copyFileSync(join(page, "src/style.css"), join(dist, "style.css"));
