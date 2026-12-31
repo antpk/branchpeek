@@ -1936,37 +1936,6 @@ fn the_bytes_of_a_picture_are_sent_from_either_side() {
 }
 
 #[test]
-fn a_drawing_that_expands_too_far_sends_no_bytes() {
-    let sandbox = Sandbox::new();
-    let folder = sandbox.folder("drawings");
-    let small = b"<svg><g id=\"a0\"><rect/></g><use href=\"#a0\"/></svg>\n".to_vec();
-    let levels: String = (1..10)
-        .map(|n| {
-            let uses = format!("<use href=\"#a{}\"/>", n - 1).repeat(10);
-            format!("<g id=\"a{n}\">{uses}</g>")
-        })
-        .collect();
-    let bomb = format!("<svg><g id=\"a0\"><rect/></g>{levels}</svg>\n");
-    fs::write(folder.join("a.svg"), &small).unwrap();
-    commit_all(&folder);
-    fs::write(folder.join("a.svg"), bomb).unwrap();
-    let address = sandbox.open(&folder);
-    let (number, _) = list(&address, "list");
-    picture(
-        &address,
-        &format!("bytes/{number}/0/old"),
-        "image/svg+xml",
-        &small,
-    );
-    refused(
-        &address,
-        &format!("bytes/{number}/0/new"),
-        422,
-        "too_complex",
-    );
-}
-
-#[test]
 fn a_picture_too_large_to_show_sends_no_bytes() {
     let sandbox = Sandbox::new();
     let folder = sandbox.folder("large");

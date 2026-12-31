@@ -116,10 +116,6 @@ const TALL = [
 
 /** Files that cannot be shown whole, each with the sentence that says so. */
 function limits(): Record<string, string> {
-  const uses = Array.from(
-    { length: 9 },
-    (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`,
-  );
   return {
     "limit-faulty.mmd": "flowchart LR\n  A --> --> [\n",
     "limit-oversized.mmd": [
@@ -134,7 +130,6 @@ function limits(): Record<string, string> {
     ].join("\n"),
     // Within every size limit, and half a minute of the lexer's work.
     "limit-slow.md": `${"*a ".repeat(87_000)}${"b* ".repeat(87_000)}`,
-    "limit-complex.svg": `<svg xmlns="http://www.w3.org/2000/svg"><g id="a0"><rect/></g>${uses.join("")}<use href="#a9"/></svg>\n`,
   };
 }
 
@@ -189,9 +184,10 @@ function hostile(trap: string): Record<string, string> {
       ),
     ].join("\n"),
     "hostile.svg": [
+      `<?xml-stylesheet href="${trap}/sheet.css" type="text/css"?>`,
       `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" onload="${run}">`,
       `<script>${run}</script>`,
-      `<style>circle { fill: url(${trap}/fill.svg#a) }</style>`,
+      `<style>@import url(${trap}/svg.css); circle { fill: url(${trap}/fill.svg#a) }</style>`,
       `<image href="${trap}/svg-image.png" width="10" height="10"/>`,
       `<image href="//outside.invalid/svg-relative.png" width="10" height="10"/>`,
       `<foreignObject width="20" height="20"><img xmlns="http://www.w3.org/1999/xhtml" src="${trap}/foreign.png" onerror="${run}"/></foreignObject>`,
@@ -250,6 +246,8 @@ async function repository(root: string, trap: string): Promise<void> {
     "app.ts": "export const greeting = 'new made-up sample';\n",
     ...hostile(trap),
     ...HEAVY,
+    // A picture, and nothing else that is drawn after the text.
+    "pictured.md": "# Pictured\n\n![made-up square](picture.png)\n",
     "tall.mmd": TALL,
     ...limits(),
   });
@@ -320,9 +318,6 @@ const EXPECTED: ((text: string, url: string) => boolean)[] = [
   // page's `style-src 'self'` refuses them on purpose; page/src/style.css holds
   // the theme's colours instead, and test/page.test.ts keeps those equal.
   (text, url) => INLINE_STYLE.test(text) && url.endsWith("/main.js"),
-  // The too-complex drawing: the server answers 422, as a picture and again
-  // when the page asks why.
-  (text, url) => PICTURE_ADDRESS.test(url) && text.includes("status of 422"),
   // The hostile diagram's image shape: Mermaid loads the picture to measure it,
   // and the frame's `img-src data:` refuses.
   (text, url) =>
@@ -710,6 +705,41 @@ async function drawingStopped(browser: Browser) {
   await page.waitFor(
     `!${NOTE} && document.getElementById('file-note').textContent === ''`,
   );
+
+  // A picture inside Markdown that is slow to load, then stops the page as it
+  // is first painted. The frame asked for here runs ahead of the one that would
+  // remove the note.
+  await choose(browser, "app.ts");
+  await page.waitFor(`!${NOTE}`, "no note");
+  await page.evaluate(`HTMLImageElement.prototype.decode = () =>
+    new Promise((done) => setTimeout(done, 500))`);
+  await page.evaluate(`new MutationObserver((_, observer) => {
+    if (!document.querySelector('#rendered .md-picture img')) return;
+    observer.disconnect();
+    requestAnimationFrame(() => { for (;;) {} });
+  }).observe(document.getElementById('rendered'), { childList: true, subtree: true })`);
+  await page.evaluate(
+    inPage(
+      `const found = ${row("pictured.md")}; setTimeout(() => found.click());`,
+    ),
+  );
+  await pause(1500);
+  await page.crash();
+  await page.reload();
+  await page.waitFor(
+    `${shownAs("pictured.md", false)}
+      && document.getElementById('file-note').textContent.includes('Code is shown')`,
+    "Code, and why, for the Markdown",
+  );
+  // Only that file is held: a picture and another document are Rendered.
+  await choose(browser, "picture.png");
+  await page.waitFor(shownAs("picture.png", true), "a picture, Rendered");
+  await page.waitFor(pictures(".picture img", 2), "both pictures");
+  await choose(browser, "README.md");
+  await page.waitFor(shownAs("README.md", true), "a document, Rendered");
+  await page.waitFor(pictures(".md-picture img", 2), "its pictures");
+  await choose(browser, "pictured.md");
+  await page.waitFor(shownAs("pictured.md", false), "still Code");
 }
 
 /** A diagram taller than its frame may be is scrolled inside it. */
@@ -757,11 +787,6 @@ async function limited(browser: Browser) {
       "document.querySelector('#rendered .rendered-note').textContent",
     ),
     /1,000/,
-  );
-  await choose(browser, "limit-complex.svg");
-  await page.waitFor(
-    "document.querySelector('#rendered').textContent.includes('This drawing is too complex to show.')",
-    "why the drawing is not shown",
   );
 }
 

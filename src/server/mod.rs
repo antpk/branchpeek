@@ -33,7 +33,6 @@ pub mod http;
 mod image;
 mod pages;
 pub mod state;
-mod svg;
 
 use std::ffi::OsStr;
 use std::fs;

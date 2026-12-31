@@ -25,15 +25,28 @@ export const TOO_SLOW = "Drawing this diagram took too long.";
 export const TOO_MANY = `Only the first ${MAX_DIAGRAMS} diagrams of a side are drawn.`;
 
 /**
+ * The line that names the diagram's type: the first that is not blank, a `%%`
+ * comment or directive, or front matter. Front matter and directives are found
+ * as Mermaid finds them.
+ */
+function header(source: string): string {
+  const rest = source
+    .replace(/^([^\S\n\r]*[\n\r])+/, "")
+    .replace(/^([^\S\n\r]*)-{3}\s*[\n\r](.*?)[\n\r]\1-{3}\s*[\n\r]+/s, "")
+    .replace(/%%\{[\s\S]*?\}%%/g, "");
+  const lines = rest.split(/[\n\r]/).map((line) => line.trim());
+  return lines.find((line) => line && !line.startsWith("%%")) ?? "";
+}
+
+/**
  * Keeps the worst drawing to about two seconds, as measured. The frame may run
  * in the page's own process, where no time limit can stop it.
  */
 export function tooLarge(source: string): boolean {
   if (source.length > MAX_TEXT) return true;
-  if (/\bblock-beta\b|^\s*block(?![\w-])/m.test(source) && tooBig(source)) {
-    return true;
-  }
-  const most = /^\s*mindmap\b/m.test(source) ? MAX_MINDMAP : MAX_STATEMENTS;
+  const type = header(source);
+  if (type.startsWith("block") && tooBig(source)) return true;
+  const most = type.startsWith("mindmap") ? MAX_MINDMAP : MAX_STATEMENTS;
   const statements = source.split(/[\n\r;&]+/).length;
   return statements > most || new RegExp(`\\S{${MAX_WORD + 1}}`).test(source);
 }

@@ -63,7 +63,7 @@ function pause(time: number, signal: AbortSignal): Promise<void> {
 export function loadPicture(
   url: string,
   signal: AbortSignal,
-): Promise<HTMLImageElement | "broken" | "too_large" | "too_complex"> {
+): Promise<HTMLImageElement | "broken" | "too_large"> {
   return queue(async () => {
     for (let tries = 0; ; tries++) {
       const image = await attempt(url, signal);

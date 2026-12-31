@@ -57,3 +57,29 @@ test("what `&` separates counts as statements", () => {
   assert.equal(tooLarge(nodes(500)), false);
   assert.equal(tooLarge(nodes(2500)), true);
 });
+
+test("only the header line says what kind of diagram it is", () => {
+  const mindmap = `mindmap\n${" a\n".repeat(200)}`;
+  const before = [
+    "",
+    "\n  \n",
+    "%% a comment\n",
+    '%%{init: {"theme": "dark"}}%%\n',
+    '%%{\n  init: {"theme": "dark"}\n}%%\n',
+    "---\ntitle: Made up\n---\n",
+    "---\r\nconfig:\r\n  note: |\r\n    ---\r\n---\r\n",
+  ];
+  for (const start of before) {
+    const said = JSON.stringify(start);
+    assert.equal(tooLarge(`${start}block-beta\n  a:1000`), true, said);
+    assert.equal(tooLarge(`${start}block\n  a:1000`), true, said);
+    assert.equal(tooLarge(`${start}${mindmap}`), true, said);
+  }
+  const flowchart = (body: string) => tooLarge(`flowchart LR\n  ${body}`);
+  assert.equal(flowchart("block --> a[port:8080]"), false);
+  assert.equal(flowchart("block-beta --> a[port:8080]"), false);
+  const lines = "  a --> b\n".repeat(300);
+  assert.equal(flowchart(`mindmap --> a\n${lines}`), false);
+  const titled = `---\ntitle: |\n  mindmap\n---\nflowchart LR\n${lines}`;
+  assert.equal(tooLarge(titled), false);
+});

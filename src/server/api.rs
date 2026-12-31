@@ -22,7 +22,6 @@ use super::http::{Response, Status};
 use super::image::Image;
 use super::pages::{Data, Side};
 use super::state::{Identity, Marks, Opened};
-use super::svg;
 use crate::git::{
     Base, Comparison, Content, Entry, Error, Facts, Head, Kind, Operation, Repository, State,
     Version, Versions, identify,
@@ -58,7 +57,6 @@ enum Failure {
     Busy,
     Timeout,
     TooLarge,
-    TooComplex,
     Failed,
 }
 
@@ -86,11 +84,6 @@ impl Failure {
                 Status::Unprocessable,
                 "too_large",
                 "The file is too large to show.",
-            ),
-            Self::TooComplex => (
-                Status::Unprocessable,
-                "too_complex",
-                "This drawing is too complex to show.",
             ),
             Self::Busy => (
                 Status::Unavailable,
@@ -579,9 +572,6 @@ fn bytes(
     };
     match content {
         Content::File(bytes) if image.begins(&bytes) => {
-            if image == Image::Svg && !svg::drawable(&bytes) {
-                return Err(Failure::TooComplex);
-            }
             Ok(Response::file(image.content_type(), bytes))
         }
         Content::Other(Version::TooLarge { .. }) => Err(Failure::TooLarge),

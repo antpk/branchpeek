@@ -58,7 +58,6 @@ export const LARGE_PICTURE = "Too large to show.";
 export const PICTURE_REFUSED = {
   broken: BROKEN_PICTURE,
   too_large: LARGE_PICTURE,
-  too_complex: "This drawing is too complex to show. Code shows its text.",
 };
 
 /**
