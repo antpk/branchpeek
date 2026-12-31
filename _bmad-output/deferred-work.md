@@ -55,3 +55,9 @@
 - source_plan: `_bmad-output/plan-tree-and-diff.md`
   summary: Someone who can write inside a repository's `.git` can still point the folder at another history.
   evidence: Through `commondir` or `objects/info/alternates`, or by replacing what a `.git` link points to.
+- source_plan: `_bmad-output/plan-rendered-documents.md`
+  summary: A hostile SVG picture (nested `use`, `pattern`, `mask` or `marker`) can freeze the tab that draws it. Possible remedy for part 6, not built: draw SVG in a sandboxed frame.
+  evidence: 1.8 KB held the page for over 15 s. Reloading then shows Code for that file (the reload guard). A check of the SVG's markup was built and removed: it could be got around, stalled the server and refused ordinary pictures. Diagram frames had their own process in one Chromium measured, not in the headless one.
+- source_plan: `_bmad-output/plan-rendered-documents.md`
+  summary: `server::state::tests::only_one_holds_the_lock` fails now and then.
+  evidence: Seen twice in `npm run check` while building part 5; it passed on the next run. The test and its code are unchanged by part 5.

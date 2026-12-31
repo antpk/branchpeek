@@ -165,7 +165,7 @@ test("a document that could freeze the page is not lexed", () => {
   assert.equal(tooMuch(`${" ".repeat(500)}- a`), true);
   // Every short row is padded to the header's width.
   const wide = `${"|a".repeat(1000)}|\n${"|-".repeat(1000)}|\n`;
-  assert.equal(tooMuch(wide + "|x|\n".repeat(10_000)), true);
+  assert.equal(tooMuch(`${wide}${"|x|\n".repeat(10_000)}`), true);
   assert.equal(
     tooMuch(`> ${wide.replaceAll("\n", "\n> ")}x\n`.repeat(100)),
     true,
