@@ -8,10 +8,10 @@
 #[path = "git/fixture.rs"]
 mod fixture;
 
-use branchpeek::server::state::StateDir;
+use branchpeek::server::state::{ServerLock, StateDir};
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -952,6 +952,161 @@ fn the_handed_over_descriptors_reach_no_child_of_the_server() {
     assert!(!saw.contains("socket:["), "{saw}");
     assert!(!saw.contains("BRANCHPEEK_HANDOVER"), "{saw}");
     sandbox.run(&["stop"]).success();
+}
+
+/// Runs `serve` with a handover that must be refused, keeping `fds` open.
+fn a_handover_is_refused(
+    sandbox: &Sandbox,
+    value: &str,
+    port: &str,
+    fds: &[libc::c_int],
+    reason: &str,
+) {
+    assert!(fds.iter().all(|&fd| fd >= 3), "{fds:?}");
+    let fds = fds.to_vec();
+    let mut command = sandbox.command();
+    command
+        .args(["serve", "--port", port])
+        .env("BRANCHPEEK_HANDOVER", value);
+    // SAFETY: the descriptors are this process's; `fcntl` is safe here.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in &fds {
+                if libc::fcntl(*fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let ran = finish(command);
+    assert!(!ran.status.success(), "serve ran on: {}", ran.err);
+    assert!(ran.err.contains(reason), "{reason}: {}", ran.err);
+    wait_until("no server", || sandbox.servers().is_empty());
+}
+
+/// The state folder's free lock, held until dropped, and its descriptor.
+fn a_free_lock(sandbox: &Sandbox) -> (ServerLock, libc::c_int) {
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    let lock = state.try_lock().unwrap().expect("the lock is free");
+    let fd = lock.as_raw_fd();
+    (lock, fd)
+}
+
+#[test]
+fn a_handover_with_wrong_descriptor_numbers_is_refused() {
+    let sandbox = Sandbox::new();
+    // Not two numbers, then a number below three, then the same number
+    // twice. Nothing is handed over, so no descriptors need to be kept.
+    for (value, reason) in [
+        ("x,y", "two descriptor numbers"),
+        ("2,3", "two descriptors of its own"),
+        ("5,5", "two descriptors of its own"),
+    ] {
+        a_handover_is_refused(&sandbox, value, "0", &[], reason);
+    }
+}
+
+#[test]
+fn a_handover_lock_that_is_not_the_folders_free_lock_is_refused() {
+    let sandbox = Sandbox::new();
+    // The folder's lock file exists.
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    drop(state.try_lock().unwrap().expect("the lock is free"));
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    // Another free port, so a start that went past the lock would refuse it.
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let asked = other.local_addr().unwrap().port();
+    // The first descriptor is of another file than the lock.
+    let not_the_lock = File::create(sandbox.root.join("not-the-lock")).unwrap();
+    let fds = [not_the_lock.as_raw_fd(), web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        &asked.to_string(),
+        &fds,
+        "the handed-over lock is not",
+    );
+    // Then the lock file held by another open of it; the descriptor handed
+    // over is a second open, which holds no lock.
+    let holder = File::open(state.path().join("server.lock")).unwrap();
+    holder.try_lock().unwrap();
+    let handed = File::open(state.path().join("server.lock")).unwrap();
+    let fds = [handed.as_raw_fd(), web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "another process holds",
+    );
+}
+
+/// A listener that is not the one asked for: on another port, or not on
+/// 127.0.0.1. Binding 127.0.0.2 works on Linux, all of 127.0.0.0/8 being
+/// loopback there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_handover_socket_that_is_not_the_asked_one_is_refused() {
+    let sandbox = Sandbox::new();
+    let (_lock, lock_fd) = a_free_lock(&sandbox);
+    // On another port than the one asked for.
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = web.local_addr().unwrap().port();
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let asked = other.local_addr().unwrap().port();
+    assert_ne!(port, asked);
+    let fds = [lock_fd, web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        &asked.to_string(),
+        &fds,
+        &format!("the handed-over socket is on port {port}, not {asked}"),
+    );
+    // Not on 127.0.0.1.
+    let web = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).unwrap();
+    let fds = [lock_fd, web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "the handed-over socket is not on 127.0.0.1 but 127.0.0.2",
+    );
+}
+
+#[test]
+fn a_handover_socket_that_is_bound_but_not_listening_is_refused() {
+    let sandbox = Sandbox::new();
+    let (_lock, lock_fd) = a_free_lock(&sandbox);
+    // A socket that is bound but never listens on, made with libc. The port
+    // asked for is 0, so only the listening check can refuse it.
+    // SAFETY: the descriptor is this process's, the address lives through.
+    let fd = unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+        assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+        let mut address: libc::sockaddr_in = std::mem::zeroed();
+        address.sin_family = libc::AF_INET as libc::sa_family_t;
+        address.sin_addr.s_addr = u32::from_be(0x7F00_0001);
+        let bound = libc::bind(
+            fd,
+            &address as *const libc::sockaddr_in as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+        );
+        assert_eq!(bound, 0, "bind: {}", std::io::Error::last_os_error());
+        fd
+    };
+    let fds = [lock_fd, fd];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "the handed-over socket is not listening",
+    );
+    // SAFETY: the descriptor is this process's, and the child is gone.
+    unsafe { libc::close(fd) };
 }
 
 #[test]

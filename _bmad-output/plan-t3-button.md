@@ -6,6 +6,7 @@ status: in-review
 baseline_revision_note: review diff is a2ea193..HEAD
 review: thorough
 review_source: pinned
+lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-alignment']
 baseline_revision: 'a2ea193'
 ---
 
@@ -116,3 +117,29 @@ Docs (README install section, `docs/install-for-agents.md`) are written by the d
 - Public pre-release `v0.1.0-rc1`: ask the hub again right before pushing the tag; the owner confirms before it is published.
 - Needs the owner when ready: (d) and the final click test from the second machine.
 - No push before the hub agrees. The merge is the owner's.
+
+## Review Triage Log
+
+### Round 1: Gemini Helium, four lenses, on a2ea193..7816ef7
+
+| # | Lens | Finding | Verdict | Route and evidence |
+|---|------|---------|---------|--------------------|
+| 1 | verification gap | the built notices are not checked for musl and libunwind | medium | patched: two headings in `test/page.test.ts` |
+| 2 | verification gap; blind | no refusal of a wrong handover is tested | medium | patched: tests in `tests/server.rs` |
+| 3 | blind | new `/proc` tests have no platform guard | low | patched: Linux only, as the older ones are |
+| 4 | blind; edge case | a `tar` that cannot start throws a TypeError | low | patched |
+| 5 | blind | the package test leaves its temporary folder | low | patched |
+| 6 | blind; edge case | `adopt_lock` comment says the descriptor must already hold the lock | low | patched: comment |
+| 7 | blind; edge case | a path with a newline or `!` prints a command read differently | low | patched: refused, unit test |
+| 8 | blind | README runs bare `branchpeek` though it may not be on `PATH` | low | patched |
+| 9 | intent alignment | some guide steps have no check failure line | low | patched: install, update and uninstall |
+| 10 | driver | the guide's `curl` check put the key on the command line | low | patched: the address goes in on standard input |
+| 11 | blind; edge case | a descriptor below 3 would leave the command holding the lock | false | Rust opens `/dev/null` on closed standard streams at startup, so new descriptors are 3 or higher |
+| 12 | blind | `fcntl` result ignored between fork and exec | false | clearing a flag on a descriptor the process holds cannot fail |
+| 13 | blind | the licence files are not in the diff | false | they were left out of the review file on purpose and are committed |
+| 14 | blind; edge case | a refused handover leaks a descriptor | false | `serve` returns the error and the process ends |
+| 15 | blind | the guide lists a switch that `button` does not print | false | it is off by default; `button` prints what to set |
+| 16 | edge case | a folder given as the program passes the first check | low | rejected: copying it then fails loudly |
+| 17 | blind | `button` reads the port back out of the address | low | rejected: the address is made a few lines away, and a wrong one fails loudly |
+| 18 | blind | GNU `tar` options | false | the script runs on Linux, in CI and the release job |
+| 19 | intent alignment | no run with T3 Code, a real release or a clean container yet | false | not a defect of the diff: the plan has them as later steps |
