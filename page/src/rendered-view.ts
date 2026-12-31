@@ -11,8 +11,21 @@ import {
   sidePath,
   sidesOf,
 } from "./rendered.ts";
+import { drawMarkdown } from "./renderers/markdown.ts";
 import { drawPicture } from "./renderers/picture.ts";
 import { drawTable } from "./renderers/table.ts";
+
+/** What is drawn first, and what is filled in once it is on the page. */
+export type Drawn =
+  | Node
+  | {
+      node: Node;
+      /**
+       * Run after the node is shown, and again with the newer list when the
+       * drawing is kept. It throws the loader's `Failure`.
+       */
+      load(chosen: Chosen, signal: AbortSignal): Promise<void>;
+    };
 
 /**
  * Draws one side of a file. `chosen` holds the list's number and its entries,
@@ -23,15 +36,22 @@ export type Renderer = (input: {
   chosen: Chosen;
   versions: Versions;
   signal: AbortSignal;
-}) => Promise<Node>;
+  /** Chooses another file of the list, by its number. */
+  open(number: number): void;
+}) => Promise<Drawn>;
 
 const RENDERERS: Record<Kind, Renderer> = {
   picture: drawPicture,
   table: drawTable,
+  markdown: drawMarkdown,
 };
 
 export type Drawing = {
-  boxes: { side: Side; box: HTMLElement }[];
+  boxes: {
+    side: Side;
+    box: HTMLElement;
+    load?: Extract<Drawn, { load: unknown }>["load"];
+  }[];
   /** What it was drawn from, to tell whether a new reading changes anything. */
   of: string;
   versions: Versions;
@@ -42,8 +62,22 @@ const sheetOf = (box: HTMLElement) => box.querySelector<HTMLElement>(".sheet");
 
 export type Position = { top: number; left: number };
 
-export function setUpRenderedView(area: HTMLElement) {
+export function setUpRenderedView(
+  area: HTMLElement,
+  open: (number: number) => void,
+) {
   let drawn: Drawing | null = null;
+  // Where `restore` put the view, until the person moves it.
+  let restored: (() => void) | null = null;
+  for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) {
+    area.addEventListener(
+      type,
+      () => {
+        restored = null;
+      },
+      { passive: true },
+    );
+  }
   // Where the drawing before this one was scrolled.
   let kept: { area: number; sides: Map<Side, Position> } | null = null;
   const boxes = () => drawn?.boxes ?? [];
@@ -76,14 +110,33 @@ export function setUpRenderedView(area: HTMLElement) {
         sides.map(async (side) => {
           const box = document.createElement("div");
           box.className = "rendered-side";
-          box.append(await render({ side, chosen, versions, signal }));
-          return { side, box };
+          const drew = await render({ side, chosen, versions, signal, open });
+          if (drew instanceof Node) {
+            box.append(drew);
+            return { side, box };
+          }
+          box.append(drew.node);
+          return { side, box, load: drew.load };
         }),
       );
       return { boxes: made, of, versions };
     },
+    /**
+     * Fills in what a shown drawing leaves for later, and then puts the view
+     * back where `restore` had it, unless the person has moved it.
+     */
+    async load(
+      made: Drawing,
+      chosen: Chosen,
+      signal: AbortSignal,
+    ): Promise<void> {
+      await Promise.all(made.boxes.map(({ load }) => load?.(chosen, signal)));
+      if (!signal.aborted && made === drawn) restored?.();
+      restored = null;
+    },
     /** Puts a drawing in. `restore` then scrolls it, once it is laid out. */
     show(made: Drawing): void {
+      restored = null;
       if (made === drawn) {
         kept = null;
         return;
@@ -106,10 +159,14 @@ export function setUpRenderedView(area: HTMLElement) {
      */
     restore(made: Drawing, fresh: boolean, top: number): void {
       if (!fresh && !kept) return;
-      area.scrollTop = kept?.area ?? top;
-      for (const { side, box } of made.boxes) {
-        move(box, kept?.sides.get(side) ?? { top, left: 0 });
-      }
+      const before = kept;
+      restored = () => {
+        area.scrollTop = before?.area ?? top;
+        for (const { side, box } of made.boxes) {
+          move(box, before?.sides.get(side) ?? { top, left: 0 });
+        }
+      };
+      restored();
     },
     /** Where the first side shown is, if it scrolls by itself. */
     position: (): Position | null =>

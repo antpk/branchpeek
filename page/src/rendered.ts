@@ -1,17 +1,18 @@
 // The rules of the Rendered view: which files have one, which sides it shows,
 // what it says, and where a reload comes back to. Pure.
 
+import { PICTURE_NAME } from "./markdown-rules.ts";
 import type { Entry, Version, Versions } from "./model.ts";
 import { byteSize, shortCommit } from "./view.ts";
 
 export type Side = "old" | "new";
 /** Each kind has one renderer module in renderers/. */
-export type Kind = "picture" | "table";
+export type Kind = "picture" | "table" | "markdown";
 
 const KINDS: [Kind, RegExp][] = [
-  // The same names as the server sends the bytes of.
-  ["picture", /\.(png|jpe?g|gif|webp|avif|ico|svg)$/i],
+  ["picture", PICTURE_NAME],
   ["table", /\.[ct]sv$/i],
+  ["markdown", /\.(md|markdown)$/i],
 ];
 
 /** How a file of this name is rendered, or null: then it is only code. */
@@ -87,6 +88,38 @@ export function pictureSide(
     };
   }
   return { size: version.size, svg: null };
+}
+
+/** The text of one side of a file that is rendered from its text, or why not. */
+export function textSide(
+  version: Version,
+  noun: string,
+): { sentence: string } | { text: string } {
+  const say = (sentence: string) => ({ sentence });
+  switch (version.type) {
+    case "missing":
+      return say("Not there on this side.");
+    case "symlink":
+      return say(`A symbolic link to ${version.target}, not ${noun}.`);
+    case "submodule":
+      return say(
+        version.commit === null
+          ? `A submodule, not ${noun}.`
+          : `A submodule at commit ${shortCommit(version.commit)}, not ${noun}.`,
+      );
+    case "too_large":
+      return say(
+        `Too large to show: ${byteSize(version.size)}, and the limit is ${byteSize(version.limit)}.`,
+      );
+    case "binary":
+      return say(`Binary file of ${byteSize(version.size)}: not ${noun}.`);
+    case "not_utf8":
+      return say("Not UTF-8 text: not shown.");
+    default:
+      return version.text === "" || version.text === "\uFEFF"
+        ? say("Empty file.")
+        : { text: version.text };
+  }
 }
 
 /** A width or height that does not depend on where the picture is put. */

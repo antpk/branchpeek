@@ -29,6 +29,8 @@ export type Shown = {
   focus(): void;
   /** Chooses the next or previous changed file; false when there is none. */
   step(direction: Direction): boolean;
+  /** Chooses the file with this number in the shown list. */
+  open(number: number): void;
 };
 
 export function setUpTree(
@@ -298,6 +300,12 @@ export function setUpTree(
       choose(path);
       select();
       return true;
+    },
+    open(number) {
+      const path = built?.paths[number];
+      if (path === undefined || path === chosenPath) return;
+      choose(path);
+      select();
     },
     focus() {
       if (container.hidden) return;

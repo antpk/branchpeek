@@ -123,6 +123,7 @@ const reload = (reason: "auto" | "manual") => {
 
 const pane: Pane = setUpPane(settings, {
   stepFile: (direction) => tree.step(direction),
+  openFile: (number) => tree.open(number),
   save: () => saveSettings(settings),
   stale: () => {
     if (staleTries >= STALE_TRIES) return false;

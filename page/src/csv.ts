@@ -2,7 +2,7 @@
 // Pure.
 
 import type { Version } from "./model.ts";
-import { byteSize, shortCommit } from "./view.ts";
+import { textSide } from "./rendered.ts";
 
 /** How much of a table is drawn: rows under the header, and columns. */
 export const MAX_ROWS = 1000;
@@ -113,32 +113,6 @@ export function tableNotes(table: Table): string[] {
 }
 
 /** What to do with one side of a table: say a sentence, or parse its text. */
-export function tableSide(
-  version: Version,
-): { sentence: string } | { text: string } {
-  const say = (sentence: string) => ({ sentence });
-  switch (version.type) {
-    case "missing":
-      return say("Not there on this side.");
-    case "symlink":
-      return say(`A symbolic link to ${version.target}, not a table.`);
-    case "submodule":
-      return say(
-        version.commit === null
-          ? "A submodule, not a table."
-          : `A submodule at commit ${shortCommit(version.commit)}, not a table.`,
-      );
-    case "too_large":
-      return say(
-        `Too large to show: ${byteSize(version.size)}, and the limit is ${byteSize(version.limit)}.`,
-      );
-    case "binary":
-      return say(`Binary file of ${byteSize(version.size)}: not a table.`);
-    case "not_utf8":
-      return say("Not UTF-8 text: not shown.");
-    default:
-      return version.text === "" || version.text === "\uFEFF"
-        ? say("Empty file.")
-        : { text: version.text };
-  }
+export function tableSide(version: Version) {
+  return textSide(version, "a table");
 }

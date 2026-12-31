@@ -104,6 +104,8 @@ export function setUpPane(
   settings: { view: ViewChoice; wrap: boolean | null; rendered: boolean },
   actions: {
     stepFile(direction: Direction): boolean;
+    /** Chooses a file of the shown list, as the tree would. */
+    openFile(number: number): void;
     save(): void;
     /** A file is of an older list. False when it was read again enough. */
     stale(): boolean;
@@ -191,7 +193,7 @@ export function setUpPane(
   let labels: Labels | null = null;
   let drawnLabels: Labels | null = null;
 
-  const rendered = setUpRenderedView(area);
+  const rendered = setUpRenderedView(area, actions.openFile);
   // The file asked for, and what a reload of the page comes back to.
   let current: Chosen | null = null;
   let place: Place | null = loadPlace();
@@ -545,7 +547,6 @@ export function setUpPane(
         const made = await rendered.prepare(chosen, versions, mine.signal);
         if (asked !== latest) return;
         loading = false;
-        actions.read();
         // Kept over a swap; from before a reload when there was nothing.
         const fresh = rendered.sides().length === 0;
         const top = place?.scroll ?? 0;
@@ -557,6 +558,11 @@ export function setUpPane(
         drawnLabels = named;
         drawSides();
         rendered.restore(made, fresh, top);
+        clearTimeout(slow);
+        // The text is read by now; its pictures follow. The list counts as
+        // read only with them, so that a stale one is not read for ever.
+        await rendered.load(made, chosen, mine.signal);
+        if (asked === latest) actions.read();
         return;
       }
       loading = false;
