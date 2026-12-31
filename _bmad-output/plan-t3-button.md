@@ -22,7 +22,7 @@ Not measured: whether T3 Code's page arrives before the server is up on the firs
 
 A T3 Code project action holds a name, a command, a preview address and "open the preview". The address is the same for every project on one code machine (one key and port per state folder). The command is the same too.
 
-- New command `branchpeek button` prints the three fields, with the command as `"$HOME/.local/bin/branchpeek" --click` or the real path of the program.
+- New command `branchpeek button` prints the action's values. The command is the program's own full path in quotes, then `--port N` if a port other than the default was asked for, then `--click`.
 - The person pastes them into each project, or lets an agent add them through T3 Code's project tools after asking. The action is stored in T3 Code's own data, not in the repository.
 - The address then passes through that agent's transcript. The guide says so, and offers pasting by hand instead.
 - Leave "stop on settle" off.
@@ -68,7 +68,7 @@ From a second machine, one click opens the right branch, never the previous bran
 
 - Build static musl programs, so one file runs on any current Linux whatever its C library. x86_64 only for now. Tests also run on the musl target in CI.
 - git is still needed. The oldest git that works is not known (already deferred). Test with the git of an older distribution in the proof container; set a minimum or refuse older ones from the result.
-- Version: a change to `Cargo.toml`, then a tag `vX.Y.Z` pushed by the owner. The workflow fails if tag and version differ.
+- Version: a change to `Cargo.toml`, then a tag `vX.Y.Z` pushed by the owner. The workflow fails unless the tag is `v<version>` or `v<version>-rc<n>`; the archive is named after the tag.
 - `.github/workflows/release.yml`: top level `contents: read`. One job runs the checks, builds and packs `branchpeek-<version>-<target>.tar.gz` (program, `LICENSE`, notices) and `SHA256SUMS`. A second job, the only one with `contents: write`, runs no project code and makes a **draft** release with `gh`. The owner presses Publish.
 - Only GitHub's own actions, pinned by commit: checkout, setup-node, upload-artifact, download-artifact.
 - `AGENTS.md` says CI keeps `contents: read`. It needs one line for this publishing job.
