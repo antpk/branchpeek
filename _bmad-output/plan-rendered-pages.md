@@ -3,7 +3,7 @@ title: 'Rendered view for HTML, PDF and notebooks'
 type: feature
 ticket: ''
 created: '2026-12-31'
-status: in-review
+status: built
 baseline_revision: 'e9c8ee3'
 route: full
 route_source: auto
@@ -56,13 +56,13 @@ context: ['{project-root}/AGENTS.md', '{project-root}/docs/plan.md', '{project-r
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `page/html/main.ts`, `scripts/`, `src/{lib.rs,server}` -- the `/html` frame page and its route
-- [ ] `page/src/{html-rules,html-frame,renderers/html}.ts`, `src/server/{image,api}.rs` -- resources by the list, links, fonts
-- [ ] `page/src/{notebook,ansi}.ts` -- notebook reading and terminal colours, pure, with tests
-- [ ] `page/src/renderers/notebook.ts` -- cells and outputs
-- [ ] PDF reader and a higher limit for PDF bytes (by measurement)
-- [ ] SVG in a frame, only if it measurably helps
-- [ ] `test/browser/` -- hostile files of every kind
+- [x] `page/html/main.ts`, `scripts/`, `src/{lib.rs,server}` -- the `/html` frame page and its route
+- [x] `page/src/{html-rules,html-frame,renderers/html}.ts`, `src/server/{image,api}.rs` -- resources by the list, links, fonts
+- [x] `page/src/{notebook,ansi}.ts` -- notebook reading and terminal colours, pure, with tests
+- [x] `page/src/renderers/notebook.ts` -- cells and outputs
+- [x] PDF reader and a higher limit for PDF bytes (by measurement)
+- [x] SVG in a frame: measured, not built (see `deferred-work.md`)
+- [x] `test/browser/` -- hostile files of every kind
 
 **Acceptance Criteria:**
 - WHEN any test file of the new kinds is rendered, the browser shall request nothing outside the server and run nothing from the file.
@@ -70,6 +70,14 @@ context: ['{project-root}/AGENTS.md', '{project-root}/docs/plan.md', '{project-r
 - `npm run check` shall pass in about 90 seconds or less.
 
 ## Implementation Notes
+
+- Built as bounded tasks by Sonnet subagents, each diff committed after its checks.
+- One new library: pdfjs-dist 6.5.438 (Apache 2.0, no install scripts, audit clean; its three published advisories are fixed by 6.2.108), legacy build, run on the frame's own thread, with the JBIG2 and JPX decoders and no character maps or standard fonts. Helvetica, Times, Courier, Symbol and Dingbats were readable without them.
+- The main page's content policy is unchanged. New: the policies of `/html` and `/pdf` (the latter with `wasm-unsafe-eval`), and `X-DNS-Prefetch-Control: off` on frames.
+- The browser's own PDF viewer was rejected: a sandboxed frame showed nothing and headless Chromium has none.
+- Limits: PDF bytes 20 MiB, two such reads at a time (server peak 124 MiB with 24 requests); other files 2 MiB; 200 files, 8 MiB, 20,000 references and 8 MiB of CSS searched per HTML side; 20 HTML outputs per notebook side; 2,000 PDF pages, about 8 canvases.
+- Measured: program 5,913,280 to 6,723,888 bytes; idle server about 3.3 MB resident (3.4 before), 9 MB after three files. Click to drawn after a reload, both sides: HTML 85 ms, notebook 79 ms, PDF 150 ms. `npm run check` 53 s (58 s before part 5, about 66 s on the base).
+- Not proven or not tried: name lookups by the browser (the headless one does none even for a control page); desktop Chrome, Firefox or Safari for the finished page; T3 Code's browser; CI and macOS.
 
 ## Plan Change Log
 
@@ -98,6 +106,25 @@ Pass 1, four lenses on Gemini Helium.
 | A 404 with a JSON body read as a broken PDF (edge) | low | reject | A gone folder answers 410, a stale list 409. |
 | Notebooks with HTML outputs do not say scripts are off (intent) | low | reject | The sentence was asked for HTML pages; a notebook says it for each script output. |
 | No narrow-width test of the new kinds (intent) | low | reject | The layout is part 5's, tested there; looked at 650 wide. |
+
+Pass 2, a Sonnet that had not built the code, told to break out. No frame escape, outside request or unlisted read.
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| A 175-byte HTML file froze the page (CSS comment pattern) | high | patch | Pattern cannot cross a comment's end; two quadratic ones fixed too. |
+| A GIF passed the decoded-size limit by its frames | high | patch | Every frame's extent is read. |
+| A notebook output frame had no edge | medium | patch | Same edge as the others. |
+| A notebook output resized its frame for ever | medium | patch | At most 8 changes in 2 s at one width. |
+
+Pass 3, a second such Sonnet, on those fixes.
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| A stylesheet importing itself froze the page 11 s | high | patch | Budgets for references and searched characters. |
+| A JPEG with `FF 00` passed the decoded-size limit | high | patch | Refused, as are a second start or frame header. |
+| Many table-heavy notebook cells held the page 1.8 s | low | patch | One table budget for a notebook side. |
+
+The fixes of pass 3 were read by the orchestrator and tested, not reviewed again.
 
 ## Design Notes
 

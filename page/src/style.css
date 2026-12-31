@@ -795,6 +795,15 @@ button[aria-disabled="true"] {
   margin: 0 0 1rem;
 }
 
+.notebook pre {
+  margin: 0;
+  overflow: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: normal;
+}
+
 .diagram > pre {
   overflow: auto;
 }
@@ -822,6 +831,19 @@ button[aria-disabled="true"] {
   height: 100%;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Room before a frame is made, so that not all are near at once. */
+.nb-frame:not(:has(iframe)) {
+  min-height: 6rem;
+}
+
+/* Edged, so that an output cannot pass for the page. Outside the height, which
+   is that of what the frame holds. */
+.nb-frame iframe {
+  display: block;
+  width: calc(100% - 2px);
+  border: 1px solid var(--muted);
 }
 
 /* The frame fills its side and scrolls by itself, so nothing here does. */
@@ -907,15 +929,6 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
-.notebook pre {
-  margin: 0;
-  overflow: auto;
-  font-family: ui-monospace, monospace;
-  font-size: 0.875rem;
-  line-height: 1.45;
-  overflow-wrap: normal;
-}
-
 .notebook .nb-source pre {
   max-height: 40rem;
   padding: 0.6rem 0.75rem;
@@ -949,19 +962,6 @@ button[aria-disabled="true"] {
   max-width: 100%;
   height: auto;
   vertical-align: top;
-}
-
-/* Room before a frame is made, so that not all are near at once. */
-.nb-frame:not(:has(iframe)) {
-  min-height: 6rem;
-}
-
-/* Edged, so that an output cannot pass for the page. Outside the height, which
-   is that of what the frame holds. */
-.nb-frame iframe {
-  display: block;
-  width: calc(100% - 2px);
-  border: 1px solid var(--muted);
 }
 
 .nb-link a {
