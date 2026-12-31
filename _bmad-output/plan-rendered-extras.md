@@ -63,7 +63,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 **Execution:** (one Qwen task each)
 - [x] `page/src/markdown-html.ts`, `test/markdown-html.test.ts` -- pure linear tag tokenizer with the allow list and attribute checks (H4-H8)
 - [x] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
-- [ ] same -- `picture`/`source` for the colour scheme
+- [x] same -- `picture`/`source` for the colour scheme
 - [ ] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
 - [ ] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
 - [ ] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
@@ -99,15 +99,29 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Verified per this run's brief: `npm run build:page`, `npm test` (191 pass, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean. The real-browser test is a later item; `npm run check` belongs to the whole plan.
 - Matrix audit, rows in this item's scope (task 2: H1-H3, H7, plus the renderer halves of H4 and H8): H7's decision half is covered by tests that ran and passed -- `classify` on `javascript:`/`data:` in `test/markdown.test.ts`, and the tokenizer keeping the address as it is in `test/markdown-html.test.ts`. H1-H3 and the DOM halves of H4, H7 and H8 need a real browser; this project tests its renderer only in `test/browser/`, and `test/browser/extras.browser.ts` is a later task of this plan, as this run's brief set. H5, H6 are the tokenizer's (item 1). All covering tests that exist ran and passed (191/191).
 
+**Item 3 -- `page/src/renderers/markdown.ts`, `page/src/style.css` (done, tests pass).**
+
+- A `source` inside an open `picture` pushes one more record to `page.pictures` (same rules as an `img`: project files only, through `classify`/`pictureTarget`), with the source address and the img's alt/width/height copied to every record still pending in that picture. The first source of each scheme wins; a `source` outside a picture is ignored; a picture with only an img behaves as before.
+- No `<source>` element, no `srcset` attribute, no JavaScript listener: the holders get classes (`md-src-dark`/`md-src-light` for the source, `md-fallback` for the img, `md-has-dark`/`md-has-light` on the picture) and CSS does the pick: `@media (prefers-color-scheme: dark)` shows the matching source and hides the fallback in that scheme only. Nothing uses `display:contents`, so a link wrapping a picture keeps its box.
+- Files touched: `page/src/renderers/markdown.ts`, `page/src/style.css`.
+- Verified per this run's brief: `npm run build:page`, `npm test` (191 pass, 0 fail), `npm run types`, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean, and the real-browser test below.
+
+**Browser test task -- `test/browser/extras.browser.ts` (HTML-in-Markdown part done; the PDF smoothness measurement and screenshots remain).**
+
+- One real-browser test on a made-up sample: a README holding every drawing case (centred div with a split h1 and its anchor link, an img with its width, an element after a closed div, sub/sup inline, an unclosed sub, a stray `</p>` as text, script/style/svg/iframe/form blocks as text, dropped `onerror`/`style`/`class`/`id`, `javascript:`/`data:` links making no element, an internet picture showing the usual note with no request), and a deep file (2000 nested divs, 25 000 `<a `) that draws within the limit. The colour-scheme pick is checked in both schemes through the DevTools emulation. `check()` asserts nothing reached the trap, no script ran, and no unexpected console error.
+- Files touched: `test/browser/extras.browser.ts` (new), this plan file.
+- Verified per this run's brief: `node --test test/browser/extras.browser.ts` passes; `npm test` 191 pass / 0 fail; `npm run types` clean; `npm run lint` (its 2 warnings and 1 info are pre-existing); `node scripts/scan.ts` clean.
+- No bug in the drawing code was found by these tests.
+
 ## Auto Run Result
 
 Status: in-progress
 
-- Summary: item 2 of the 7 execution tasks is built, tested and committed on `rendered-extras` (item 1 was `ae99566`); the plan stays `in-progress` for the remaining five tasks, and this run was briefed to do only the second one.
-- Files changed: `page/src/renderers/markdown.ts` (296 insertions, 30 deletions); `page/src/style.css` (15 insertions); this plan file (task ticked, notes, result).
+- Summary: items 3 and the HTML-in-Markdown part of the browser task are built, tested and committed on `rendered-extras` (item 1 `ae99566`, item 2 `2e62bc3`, item 3 `b4862b0`); the plan stays `in-progress` for the remaining tasks, and this run was briefed to do items 3 and the browser checks.
+- Files changed: `page/src/renderers/markdown.ts` (88 insertions, 6 deletions); `page/src/style.css` (31 insertions); `test/browser/extras.browser.ts` (new); this plan file (task ticked, notes, result).
 - Review: none, no lenses launched, as the run's brief set.
-- Verification performed: `npm run build:page` clean; `npm test` 191 pass / 0 fail; `npm run types` clean; `npm run lint` exit 0 (its 2 warnings and 1 info are pre-existing in `page/src/style.css`); `node scripts/scan.ts` clean. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the page-wiring items and has not run.
-- Residual risks: the five remaining tasks (`picture`/`source` colour scheme, follow/lead messages, PDF sides linked, HTML sides linked, browser checks); the new drawing has no real-browser test yet, so float, anchor and picture behaviour is unverified in a browser; `<source>` is ignored until item 3.
+- Verification performed: `npm run build:page`, `cargo build --release --locked`, `npm test` 191 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean, `node --test test/browser/extras.browser.ts` passes.
+- Residual risks: the four remaining tasks (follow/lead messages, PDF sides linked, HTML sides linked, and the PDF smoothness measurement and screenshots of the browser task); the drawing code has no test of its own past the real-browser run, which covers the cases above but not every matrix row.
 
 ## Plan Change Log
 
