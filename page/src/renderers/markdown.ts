@@ -239,24 +239,17 @@ function drawHtml(
     rawHtml(page, parent, html, block);
     return;
   }
-  // A token with no open element of its own gets one holder, so that a
-  // stray literal still stands in an element of its own.
+  // Literal pieces that follow each other share one holder; one that comes
+  // after an element gets its own, so that the order stays that of the file.
   let holder: HTMLElement | null = null;
-  const put = (): HTMLElement => {
-    if (holder === null) {
-      holder = make(page, block ? "div" : "span", parent, "md-html");
-    }
-    return holder;
-  };
   const literal = (value: string): void => {
     if (!value) return;
-    if (scope.stack.length === 0) {
-      text(put(), value);
-      return;
+    const target = into(scope, parent);
+    if (holder === null || target.lastChild !== holder) {
+      const tag = block && scope.stack.length === 0 ? "div" : "span";
+      holder = make(page, tag, target, "md-html");
     }
-    // Inside an open element: its own `span.md-html`, keeping its spacing.
-    const span = make(page, "span", into(scope, parent), "md-html");
-    text(span, value);
+    text(holder, value);
   };
   for (const piece of pieces) {
     switch (piece.kind) {
@@ -602,7 +595,8 @@ function draw(
       return;
     }
     case "html":
-      drawHtml(page, own, where, it.text as string, it.block === true, depth);
+      // Not `where`: a piece may close that element and draw what follows.
+      drawHtml(page, own, parent, it.text as string, it.block === true, depth);
       return;
     case "link":
       link(page, where, token as Tokens.Link, depth);
