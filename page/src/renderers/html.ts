@@ -177,6 +177,7 @@ export const drawHtml: Renderer = async ({ side, chosen, versions, open }) => {
       );
       if (typeof made === "string") {
         failed = true;
+        left.hidden = true;
         sheet.replaceChildren(make("p", "rendered-note", made));
       } else {
         drawn = made;

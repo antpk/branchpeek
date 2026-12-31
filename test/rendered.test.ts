@@ -48,6 +48,9 @@ test("pictures and tables have a rendered view", () => {
   for (const name of ["a.html", "d/b.HTM"]) {
     assert.equal(renderKind(name), "html", name);
   }
+  for (const name of ["a.ipynb", "d/b.IPYNB"]) {
+    assert.equal(renderKind(name), "notebook", name);
+  }
   for (const name of ["a.mdx", "b.csvx", "png", "a.png/b", "a.svgz"]) {
     assert.equal(renderKind(name), null, name);
   }

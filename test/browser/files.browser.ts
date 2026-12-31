@@ -5,11 +5,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MAX_FRAMES, TOO_MANY_FRAMES } from "../../page/src/notebook-rules.ts";
+import { BAD_PICTURE } from "../../page/src/notebook.ts";
+import {
+  HUGE_PICTURE,
+  MAX_FRAMES,
+  TOO_MANY_FRAMES,
+} from "../../page/src/notebook-rules.ts";
 import {
   BROKEN_PDF,
+  LOCKED,
   MAX_PIXELS,
   TOO_LARGE_PDF,
+  WHY_RENDERED,
 } from "../../page/src/pdf-rules.ts";
 import { SCRIPTS_OFF } from "../../page/src/rendered.ts";
 import type { Frame } from "./devtools.ts";
@@ -29,7 +36,14 @@ import {
   type Sample,
   withSample,
 } from "./harness.ts";
-import { hostilePdf, PAGE, pages, SPOT, SPOTS } from "./pdf-sample.ts";
+import {
+  hostilePdf,
+  lockedPdf,
+  PAGE,
+  pages,
+  SPOT,
+  SPOTS,
+} from "./pdf-sample.ts";
 
 /** Fonts that are installed here anyway, of clearly different widths. */
 const font = (name: string) =>
@@ -283,17 +297,46 @@ function hostileNotebook(trap: string, own: Own): string {
   ]);
 }
 
+/** One picture that is drawn, one damaged and one too large to decode. */
+function pictureNotebook(): string {
+  // Its header alone says how large it is.
+  const huge = Buffer.from(png(1, 1, 0));
+  huge.writeUInt32BE(10_000, 16);
+  huge.writeUInt32BE(10_000, 20);
+  return notebook([
+    cell(
+      [png(30, 20, 90), Buffer.from("not a picture"), huge].map((bytes) =>
+        shown({ "image/png": bytes.toString("base64") }),
+      ),
+    ),
+  ]);
+}
+
+const words = (side: Side) =>
+  notebook([
+    { cell_type: "markdown", metadata: {}, source: `The ${side} words` },
+  ]);
+
 function sample(trap: string, own: Own, fonts: Record<Side, Buffer>): Sample {
   const big = Buffer.alloc(20 * 1024 * 1024 + 1);
   big.write("%PDF-1.7\n");
   return {
-    before: { ...project("old", fonts.old), ".gitignore": "secret.css\n" },
+    before: {
+      ...project("old", fonts.old),
+      ".gitignore": "secret.css\n",
+      "changed.ipynb": words("old"),
+      "changed.pdf": pages(1, PAGE.width, PAGE.height),
+    },
     after: {
       ...project("new", fonts.new),
       "hostile.html": hostileHtml(trap, own),
       "hostile.css": `@import "${trap}/sheet.css"; @import url(//outside.invalid/sheet2.css); body { border-image: url(${trap}/border.png) 1; }\n`,
       "other.js": RUN(trap),
       "backstop.html": backstop(trap),
+      "changed.ipynb": words("new"),
+      "changed.pdf": pages(2, PAGE.width, PAGE.height),
+      "pictures.ipynb": pictureNotebook(),
+      "locked.pdf": lockedPdf(),
       "clobber.html": clobber(),
       "hostile.ipynb": hostileNotebook(trap, own),
       "faulty.ipynb": "{ not json",
@@ -587,6 +630,24 @@ async function notebooks(run: Run) {
     "the outside address of an output",
   );
 
+  await choose(run.browser, "changed.ipynb");
+  await page.waitFor(
+    `[...document.querySelectorAll('#rendered .notebook')].map((n) => n.textContent.trim()).join('|') === 'The old words|The new words'`,
+    "each side's own notebook",
+  );
+
+  await choose(run.browser, "pictures.ipynb");
+  await page.waitFor(
+    `(() => {
+      const all = [...document.querySelectorAll('#rendered .nb-picture')];
+      const canvas = all[0]?.querySelector('canvas');
+      return all.length === 3 && canvas?.width === 30 && canvas.height === 20
+        && all[1].textContent === ${JSON.stringify(BAD_PICTURE)}
+        && all[2].textContent === ${JSON.stringify(HUGE_PICTURE)};
+    })()`,
+    "a picture, a damaged one and a huge one",
+  );
+
   for (const [name, sentence] of [
     ["faulty.ipynb", "This notebook is not valid JSON."],
     ["older.ipynb", "Only notebooks of format 4 are shown"],
@@ -671,6 +732,7 @@ async function pdfs(run: Run) {
   for (const [name, sentence] of [
     ["broken.pdf", BROKEN_PDF],
     ["big.pdf", TOO_LARGE_PDF],
+    ["locked.pdf", LOCKED],
   ] as const) {
     await choose(run.browser, name);
     await page.waitFor(
@@ -678,6 +740,27 @@ async function pdfs(run: Run) {
       `${name}: ${sentence}`,
     );
   }
+
+  // Old on the left and new on the right, each with its own pages.
+  await choose(run.browser, "changed.pdf");
+  let counts = "";
+  for (let tries = 0; counts !== "1 page|2 pages" && tries < 500; tries++) {
+    const found: { x: number; text: string }[] = [];
+    for (const made of run.browser.frames()) {
+      const text = await made
+        .evaluate(
+          "location.pathname === '/pdf' && document.querySelector('p')?.textContent",
+        )
+        .catch(() => "");
+      if (text) found.push({ x: (await made.reveal()).x, text });
+    }
+    counts = found
+      .sort((a, b) => a.x - b.x)
+      .map(({ text }) => text)
+      .join("|");
+    await pause(20);
+  }
+  assert.equal(counts, "1 page|2 pages");
 
   for (const [name, count] of [
     ["many.pdf", "3000 pages. Only the first 2000 are shown."],
@@ -712,6 +795,35 @@ async function pdfs(run: Run) {
     "pdf.js asks for no script or decoder",
   );
   assert.equal(seen.workers.length, workers, "pdf.js starts no worker");
+}
+
+const PRESSED = `document.querySelector('#as-code[aria-pressed=true], #as-rendered[aria-pressed=true]')?.id`;
+
+/** A PDF opens as Rendered whatever is remembered for the other files. */
+async function remembered(run: Run) {
+  const { browser } = run;
+  const { page } = browser;
+  const note = "document.getElementById('file-note').textContent";
+  await choose(browser, "page.html");
+  await click(browser, "document.getElementById('as-code')", "Code");
+  await choose(browser, "hostile.pdf");
+  await page.waitFor(
+    `${PRESSED} === 'as-rendered' && ${PDF_FRAME} !== null
+      && ${note} === ${JSON.stringify(WHY_RENDERED)}`,
+    "a PDF, Rendered, and why",
+  );
+  await click(browser, "document.getElementById('as-code')", "Code");
+  await page.waitFor(
+    "/^Binary file of .*: not shown\\.$/.test(document.getElementById('file-message').textContent)",
+    "the binary sentence",
+  );
+  await choose(browser, "hostile.html");
+  assert.equal(await page.evaluate(PRESSED), "as-code", "still Code");
+  await click(
+    browser,
+    "document.getElementById('as-rendered')",
+    "Rendered again",
+  );
 }
 
 const EXPECTED: Expected[] = [
@@ -809,6 +921,7 @@ test("hostile HTML, notebooks and PDF files run nothing and load nothing", {
       await htmlFiles(run);
       await notebooks(run);
       await pdfs(run);
+      await remembered(run);
       // Another origin's file in a `use` is stopped by the browser itself.
       check(run, EXPECTED, (url) => url === `http://${run.trap}/use.svg`);
       noLookups(run);

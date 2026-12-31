@@ -16,6 +16,7 @@ import {
   TOO_LARGE_PDF,
   type ToFrame,
 } from "./pdf-rules.ts";
+import { press } from "./renderers/html.ts";
 
 /** What hears each frame. A frame that is gone takes its entry with it. */
 const frames = new WeakMap<object, (message: FromFrame) => void>();
@@ -134,10 +135,7 @@ export function pdfView(title: string): {
               at = { top: message.top, left: message.left };
               sheet.dispatchEvent(new Event("scroll"));
             } else if (message.type === "key") {
-              // As if pressed on the page.
-              document.dispatchEvent(
-                new KeyboardEvent("keydown", { key: message.key }),
-              );
+              press(sheet, message.key);
             } else {
               done();
               resolve(message);

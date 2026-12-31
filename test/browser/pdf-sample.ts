@@ -1,7 +1,10 @@
 // Made-up PDF files for the browser tests, written by hand: no library.
 
-/** A PDF of these objects, numbered from 1; the first is its catalogue. */
-export function pdf(objects: string[]): Buffer {
+/**
+ * A PDF of these objects, numbered from 1; the first is its catalogue. `more`
+ * goes into its trailer.
+ */
+export function pdf(objects: string[], more = ""): Buffer {
   let text = "%PDF-1.7\n";
   const at = objects.map((object, i) => {
     const offset = text.length;
@@ -12,7 +15,7 @@ export function pdf(objects: string[]): Buffer {
   text +=
     `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n` +
     at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("") +
-    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R ${more}>>\n` +
     `startxref\n${table}\n%%EOF\n`;
   return Buffer.from(text, "latin1");
 }
@@ -32,6 +35,23 @@ export function pages(count: number, width: number, height: number): Buffer {
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents 3 0 R >>`,
     ),
   ]);
+}
+
+/**
+ * One page behind a password. The two checks of the standard security handler
+ * are made up, so no password, also the empty one, fits.
+ */
+export function lockedPdf(): Buffer {
+  const id = "<00112233445566778899aabbccddeeff>";
+  return pdf(
+    [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>",
+      `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${"11".repeat(32)}> /U <${"22".repeat(32)}> >>`,
+    ],
+    `/Encrypt 4 0 R /ID [${id} ${id}] `,
+  );
 }
 
 export const PAGE = { width: 600, height: 800 };

@@ -216,16 +216,23 @@ export async function resolveResources(
       pieces.push(css.slice(at, start));
       at = end;
       if (condition === undefined) {
-        if (isData(href) || href.startsWith("#")) {
+        // A browser reads an address without the spaces around it.
+        const address = href.trim();
+        if (isData(address) || address.startsWith("#")) {
           pieces.push(css.slice(start, end));
           continue;
         }
-        const url = await asset(href, base);
-        const hash = href.indexOf("#");
+        const url = await asset(address, base);
+        const hash = address.indexOf("#");
         // A part of an SVG; the characters that could end the string go.
-        const part = hash < 0 ? "" : href.slice(hash).replace(/["\\\n\r]/g, "");
+        const part =
+          hash < 0 ? "" : address.slice(hash).replace(/["\\\n\r]/g, "");
         pieces.push(url === null ? NOTHING : `url("${url}${part}")`);
-      } else if (depth < MAX_IMPORT_DEPTH && !/supports\(/i.test(condition)) {
+      } else if (!/supports\(/i.test(condition)) {
+        if (depth >= MAX_IMPORT_DEPTH) {
+          if (target(href, base)) leftOut = true;
+          continue;
+        }
         const inner = await sheet(href, base, depth + 1);
         if (inner === null) continue;
         const layer = /^layer(?![-\w])(?:\(([^()]*)\))?/i.exec(condition);

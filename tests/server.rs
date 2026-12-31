@@ -1420,6 +1420,7 @@ fn check_frame(route: &str, gzipped: &[u8], policy: &str) {
         "/licenses.txt",
         "/diagram/",
         "/html/",
+        "/pdf/",
     ] {
         let (_, head, _) = raw(&at(path), "");
         has(&head, "X-Frame-Options: DENY");
@@ -2033,9 +2034,9 @@ fn only_a_pdf_may_be_larger_than_a_file_that_is_shown() {
     // The text route keeps its limit.
     assert!(file(&address, number, 0).contains("\"limit\":2097152"));
 
-    // More at once than are read at once: each is answered, or told to retry.
+    // Eight at once, with turns for two: the other six wait, and all are answered.
     thread::scope(|scope| {
-        let asked: Vec<_> = (0..6)
+        let asked: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| raw(&address, &at("0/new"))))
             .collect();
         for asked in asked {

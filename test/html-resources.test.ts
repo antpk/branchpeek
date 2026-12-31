@@ -138,6 +138,38 @@ test("imports stop at depth three, also of a file that imports itself", async ()
   );
   assert.equal(have.sheets[0]?.css?.match(/p\{\}/g)?.length, 15);
   assert.deepEqual(read, ["a.css"]);
+  const { leftOut } = await resolveResources(
+    want({ sheets: [{ id: 0, href: "a.css" }] }),
+    "a.html",
+    listed,
+    source,
+  );
+  assert.equal(leftOut, true);
+});
+
+test("an @import with a condition is wrapped, and one with supports dropped", async () => {
+  const { source, listed, read } = side({
+    "a.css": "p{}",
+    "b.css": "q{}",
+  });
+  const { have, leftOut } = await resolveResources(
+    want({
+      styles: [
+        { id: 0, text: "@import 'a.css' layer(base) screen;" },
+        { id: 1, text: "@import 'b.css' supports(display: grid);x{}" },
+        { id: 2, text: 'y{z:url(" #grad")}' },
+      ],
+    }),
+    "a.html",
+    listed,
+    source,
+  );
+  assert.deepEqual(
+    have.styles.map(({ text }) => text),
+    ["@layer base{\n@media screen{\np{}\n}\n}", "x{}", 'y{z:url(" #grad")}'],
+  );
+  assert.deepEqual(read, ["a.css"]);
+  assert.equal(leftOut, false);
 });
 
 test("the limits on files, bytes and repeats leave the rest out", async () => {

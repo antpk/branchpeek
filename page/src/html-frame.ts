@@ -149,7 +149,9 @@ function draw(
         clearTimeout(timer);
         try {
           const { have, leftOut } = await framing.resources(message);
-          if (signal.aborted || !frame.isConnected) return;
+          // `stop` has settled an aborted draw.
+          if (signal.aborted) return;
+          if (!frame.isConnected) return fail(PAGE_FAILED);
           answer = { want: message, sent: JSON.stringify(have), leftOut };
           state = "answered";
           arm();

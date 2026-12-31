@@ -10,7 +10,7 @@ route_source: auto
 risk: high
 review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 context: ['{project-root}/AGENTS.md', '{project-root}/docs/plan.md', '{project-root}/_bmad-output/plan-rendered-documents.md']
 ---
@@ -74,6 +74,30 @@ context: ['{project-root}/AGENTS.md', '{project-root}/docs/plan.md', '{project-r
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1, four lenses on Gemini Helium.
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| A frame removed while its files are read never settles (blind, edge) | medium | patch | The early return skipped `settle()`: guard and queue stayed held. |
+| A key from the PDF frame does not move focus, so Escape cannot close the key list (blind) | low | patch | Uses the same `press()` as HTML. |
+| `@import` dropped for depth is not reported; `url(" #x")` read as a path (blind, edge) | low | patch | Direct corrections. |
+| "Left out" line stays above a failed redraw (edge) | low | patch | Hidden. |
+| `/pdf/` missing from a header test; a test comment says more than it asserts; no `.ipynb` name test (blind, gaps) | low | patch | Direct. |
+| PDF first view, per-file Code and the kept setting not tested in the browser (gaps) | medium | patch | Test added. |
+| No old and new test for notebooks and PDFs; notebook pictures not tested; `supports`/`layer` imports not tested; locked PDF not tested (gaps) | medium | patch | Tests added. |
+| `load()` again makes a second frame for a waiting output (blind, edge) | false | reject | `pane.ts` aborts the earlier signal before every new load, which ends the waiting one. |
+| Keydown target may not be an element (blind) | false | reject | In a document a key event targets the focused element, the body or the root. |
+| `restore` reads window and prototype properties after the file is in (blind, edge) | false | reject | Both are the window's own properties, which named access does not replace. |
+| Zero-size PDF page divides by zero (blind, edge) | false | reject | pdf.js gives an empty page box its default size. |
+| Aborted PDF load leaves its frame, or waits out the busy delay (blind, edge) | low | reject | The next load replaces the frame; the delay is short. |
+| HTML sheet's scroll setter does not move a drawn frame (blind) | low | reject | A new drawing takes the place with it; scroll kept over reload was seen. |
+| Notebook output links: no Dismiss, silent for other addresses (blind) | low | reject | Output links are rare. |
+| Colon-form true colour, empty colour parameter, cut in a surrogate pair, odd JPEG markers (blind, edge) | low | reject | Cosmetic and rare. |
+| `Turn::held` could be given another gate; small PDFs also take a large turn (blind) | low | reject | One caller; speed only. |
+| A 404 with a JSON body read as a broken PDF (edge) | low | reject | A gone folder answers 410, a stale list 409. |
+| Notebooks with HTML outputs do not say scripts are off (intent) | low | reject | The sentence was asked for HTML pages; a notebook says it for each script output. |
+| No narrow-width test of the new kinds (intent) | low | reject | The layout is part 5's, tested there; looked at 650 wide. |
 
 ## Design Notes
 
