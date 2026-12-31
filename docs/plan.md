@@ -35,7 +35,7 @@ Status: agreed on 30 December 2026.
 | 4 | `tree-and-diff` | The page: tree, "Changes only" switch, side-by-side diff, comparison buttons | The owner can review a real branch with it |
 | 5 | `rendered-documents` | A Code / Rendered switch (Code is the default), old and new side by side, for Markdown (with project pictures and Mermaid diagrams), SVG and images, and CSV as a table | The owner can read a changed document, picture and table as they will look |
 | 6 | `rendered-pages` | The same switch for HTML, PDF and Jupyter notebooks. Scripts from the reviewed files never run, and nothing loads from the internet | Each shows old and new, and a test file with a script and an outside link runs and loads nothing |
-| 7 | `t3-button` | The T3 Code action, including when the code is on another machine; ready-built downloads and install guides (below) | From a second machine, one click opens the right branch: never an error page, never the previous branch |
+| 7 | `t3-button` | The T3 Code action, including when the code is on another machine; ready-built downloads and install guides (below) | From a second machine, one click opens the right branch, never the previous one. Only the first click after a restart may show an error page, and Reload then works |
 | 8 | `pr-view` | Finds the branch's PR through `gh` and compares it with its target | A PR shows the same files as GitHub |
 | 9 | `desktop-app` | The same page in its own window, connecting over SSH when the code is elsewhere | It opens a branch from a second machine |
 
@@ -44,8 +44,8 @@ Rendered view (parts 5 and 6) does not highlight changes for now.
 Part 7 also delivers:
 
 - Ready-built downloads: GitHub builds them for each release. Linux first; macOS once it has been tried on a real Mac.
-- An install section in the README for people: install, add the T3 Code button, start at login, update, uninstall, and use when the code is on another machine.
-- `docs/install-for-agents.md`: exact commands, a check after each step, and what to do when one fails. The agent asks before changing T3 Code settings or what starts at login, and never publishes the button's address, because it holds the private key.
+- An install section in the README for people: install, add the T3 Code button, update, uninstall, and use when the code is on another machine.
+- `docs/install-for-agents.md`: exact commands, a check after each step, and what to do when one fails. The agent asks before changing T3 Code settings, and never publishes the button's address, because it holds the private key.
 - Proof: a fresh agent installs it on a clean Linux setup using only that guide.
 
 Parts 2 and 3 can run side by side after part 1. Part 4 needs both.
@@ -65,6 +65,6 @@ What part 3 built for them, tested with made-up clicks and not yet with T3 Code:
 
 - Part 4: repository and branch go on the page and in the tab title, beside the folder. The page's content security policy may need widening for the tree and diff components.
 - Part 7: the action runs `branchpeek --click` and opens the address from `branchpeek url`, which is private and must not be committed.
-- Part 7: a first press with no server running still gets an error page; starting at login fixes it.
-- Part 7: T3 Code may stop a terminal's child processes when a thread settles, and the server's own session may not be enough to survive that. Starting at login avoids it.
+- Part 7: nothing starts at login; the button's command starts the server when needed. A tab can reach the port before the command has run, so the first click after a restart can get an error page; the guides say to reload.
+- Part 7: T3 Code may stop a terminal's child processes when a thread settles, and the server's own session may not be enough to survive that. Measure it, and check that the next press recovers.
 - Part 7: from reading T3 Code's source (not run): the desktop app reaches `127.0.0.1` on the code machine with the address unchanged, and opens a new tab on every run without retrying. The web app on a second machine may use the machine's network address instead, which the server refuses.

@@ -2,7 +2,7 @@
 
 See what a branch changes: the project's files on the left, a side-by-side diff on the right.
 
-**Status:** early. You can review a branch: the file tree and side-by-side diff work, for uncommitted work and for a branch against its target. Pull requests, a rendered view, the T3 Code button and a desktop app are still to come. There is no ready-built download yet: build it from source (see [Working on it](#working-on-it)). See the [plan](docs/plan.md).
+**Status:** early. You can review a branch: the file tree and side-by-side diff work, for uncommitted work and for a branch against its target. Pull requests and a desktop app are still to come. Ready-built downloads are for Linux x86_64. See the [plan](docs/plan.md).
 
 ## What it will do
 
@@ -10,6 +10,28 @@ See what a branch changes: the project's files on the left, a side-by-side diff 
 - Compare uncommitted work, a whole branch, or a pull request with where it will merge
 - Open from a [T3 Code](https://github.com/pingdotgg/t3code) button or a browser, also when the code is on another machine
 - Only ever read your repository, never change it
+
+## Install
+
+Linux x86_64, with git installed. Elsewhere, build from source (see [Working on it](#working-on-it)). An agent can follow [docs/install-for-agents.md](docs/install-for-agents.md) instead.
+
+**Install.** From the [releases](https://github.com/antpk/branchpeek/releases), download the `.tar.gz` and `SHA256SUMS`, then:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf branchpeek-*.tar.gz
+install -Dm 755 branchpeek-*/branchpeek "$HOME/.local/bin/branchpeek"
+```
+
+**Add the T3 Code button.** Run `~/.local/bin/branchpeek button`. It prints the values for **Add Action** in a T3 Code project: the command, the Preview URL and two switches. They are the same for every project. The address is private, so keep it out of repositories. Press the button and the preview shows the thread's folder and branch.
+
+**First click after a restart.** Nothing starts at login: the button starts the server when needed. On the first click after a restart, the preview can open before the server is up and show an error page. Press **Reload**.
+
+**Code on another machine.** Install on the machine that holds the code. The T3 Code desktop app connected to it needs nothing more. In a plain browser, forward the port with `ssh -L 7420:127.0.0.1:7420 you@code-machine` and open the address that `~/.local/bin/branchpeek url` prints there. If you changed the port, forward that one.
+
+**Update.** Install the new version the same way. The next command replaces the running server.
+
+**Uninstall.** Remove the action from your projects, run `~/.local/bin/branchpeek stop`, then delete `~/.local/bin/branchpeek` and the state folder (below).
 
 ## Running it
 
@@ -19,9 +41,10 @@ Linux and macOS (only Linux is tested so far).
 branchpeek [folder]          # open a folder and print its address
 branchpeek --click [folder]  # the same, and count it as a button press
 branchpeek url               # print the entrance address
+branchpeek button            # print the values of the T3 Code action
 branchpeek status
 branchpeek stop
-branchpeek serve             # run in the foreground, for a service manager
+branchpeek serve             # run in the foreground
 branchpeek licenses          # print the licence notices of what it is made of
 ```
 

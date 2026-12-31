@@ -37,6 +37,8 @@ test("the notices cover the components, the grammars and the crate", () => {
     "Grammars, as collected by tm-grammars",
     "libc ",
     "Rust standard library ",
+    "musl C library ",
+    "LLVM libunwind ",
   ]) {
     assert.ok(notices.includes(`=\n${heading}`), heading);
   }

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use branchpeek::server::client::Client;
@@ -14,6 +14,7 @@ const HELP: &str = "\
 Usage: branchpeek [options] [folder]   open a folder and print its address
        branchpeek --click [folder]     the same, and count it as a click
        branchpeek url                  print the entrance address
+       branchpeek button               print the values of the T3 Code action
        branchpeek status               say whether the server runs
        branchpeek stop                 stop the server
        branchpeek serve                run the server in the foreground
@@ -37,6 +38,7 @@ enum Command {
         click: bool,
     },
     Url,
+    Button,
     Status,
     Stop,
     Serve,
@@ -79,6 +81,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Command, Option<u1
     }
     let command = match word.as_deref().map(OsStr::as_bytes) {
         Some(b"url") => Command::Url,
+        Some(b"button") => Command::Button,
         Some(b"status") => Command::Status,
         Some(b"stop") => Command::Stop,
         Some(b"serve") => Command::Serve,
@@ -115,6 +118,16 @@ fn run(command: Command, port: Option<u16>) -> io::Result<ExitCode> {
             println!("{}", client(port)?.open(&folder, click)?);
         }
         Command::Url => println!("{}", client(port)?.url()?),
+        Command::Button => {
+            let address = client(port)?.url()?;
+            let command = action_command(&std::env::current_exe()?, address_port(&address)?)?;
+            println!("Name:        Branchpeek");
+            println!("Command:     {command}");
+            println!("Preview URL: {address}");
+            println!("Open preview automatically when this action runs: on");
+            println!("Stop this action when the thread settles: off");
+            eprintln!("branchpeek: the address is private, do not put it in a repository.");
+        }
         Command::Status => {
             let client = client(port)?;
             let Some(server) = client.running()? else {
@@ -187,6 +200,41 @@ fn canonical(folder: Option<OsString>, click: bool) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// The port in an entrance address, which always begins `http://127.0.0.1:`.
+fn address_port(address: &str) -> io::Result<u16> {
+    let rest = address
+        .strip_prefix("http://127.0.0.1:")
+        .ok_or_else(|| io::Error::other(format!("the address is not this program's: {address}")))?;
+    let (port, _) = rest
+        .split_once('/')
+        .ok_or_else(|| io::Error::other(format!("the address holds no port: {address}")))?;
+    port.parse()
+        .map_err(|_| io::Error::other(format!("the address holds no port: {address}")))
+}
+
+/// The T3 Code action's command: this program's own path in quotes, the port
+/// when it is not the default, then `--click`. A path a shell would read
+/// differently is refused instead of printed.
+fn action_command(path: &Path, port: u16) -> io::Result<String> {
+    let text = path.to_str().ok_or_else(|| {
+        io::Error::other(format!(
+            "cannot print the action: this program's path is not text: {}",
+            path.display()
+        ))
+    })?;
+    if text.contains(['"', '$', '`', '\\', '!']) || text.contains(char::is_control) {
+        return Err(io::Error::other(format!(
+            "cannot print the action: this program's path holds a character a shell reads differently: {text}"
+        )));
+    }
+    let port = if port == server::client::DEFAULT_PORT {
+        String::new()
+    } else {
+        format!(" --port {port}")
+    };
+    Ok(format!("\"{text}\"{port} --click"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +257,7 @@ mod tests {
         );
         for args in [
             &["--click", "stop"][..],
+            &["--click", "button"],
             &["one", "two"],
             &["--unknown"],
             &["--port"],
@@ -216,5 +265,39 @@ mod tests {
         ] {
             assert!(parsed(args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn the_action_command_quotes_its_path() {
+        let path = Path::new("/made/up/branchpeek");
+        assert_eq!(
+            action_command(path, server::client::DEFAULT_PORT).unwrap(),
+            "\"/made/up/branchpeek\" --click"
+        );
+        assert_eq!(
+            action_command(path, 7430).unwrap(),
+            "\"/made/up/branchpeek\" --port 7430 --click"
+        );
+    }
+
+    #[test]
+    fn a_path_a_shell_would_read_differently_is_refused() {
+        for path in [
+            "/made/up/$branchpeek",
+            "/made/up/`branchpeek`",
+            "/made/up/br\"anchpeek",
+            "/made/up/br\\anchpeek",
+            "/made/up/branch!peek",
+            "/made/up/branch\npeek",
+        ] {
+            assert!(
+                action_command(Path::new(path), server::client::DEFAULT_PORT).is_err(),
+                "{path}"
+            );
+        }
+        // A path that is not text is refused as well.
+        use std::os::unix::ffi::OsStringExt;
+        let binary = OsString::from_vec(vec![b'/', 0xff]);
+        assert!(action_command(Path::new(&binary), server::client::DEFAULT_PORT).is_err());
     }
 }

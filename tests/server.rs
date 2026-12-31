@@ -8,11 +8,16 @@
 #[path = "git/fixture.rs"]
 mod fixture;
 
-use std::fs;
+use branchpeek::server::state::{ServerLock, StateDir};
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -739,9 +744,369 @@ fn launches_at_once_make_one_server() {
         }
         // The losers end by themselves.
         wait_until("one server", || sandbox.servers().len() == 1);
+        // The one that stays holds the lock and listens on the port the
+        // addresses name: a starting command handed it both before it ran.
+        // Read from `/proc`, so on Linux only.
+        if cfg!(target_os = "linux") {
+            let server = sandbox.server();
+            let inodes = listening_inodes(addresses[0].port);
+            assert!(
+                !inodes.is_empty(),
+                "nothing listens on {}",
+                addresses[0].port
+            );
+            let targets: Vec<PathBuf> = descriptors_of(server)
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect();
+            assert!(
+                targets.contains(&sandbox.state().join("server.lock")),
+                "the server holds no lock: {targets:?}"
+            );
+            assert!(
+                targets.iter().any(|target| listens_on(target, &inodes)),
+                "the server holds no listener on {}: {targets:?}",
+                addresses[0].port
+            );
+        }
         sandbox.run(&["stop"]).success();
         wait_until("no server", || sandbox.servers().is_empty());
     }
+}
+
+/// The inodes of the sockets listening on this port, from `/proc/net/tcp`.
+fn listening_inodes(port: u16) -> Vec<u64> {
+    let local = format!("0100007F:{port:04X}");
+    fs::read_to_string("/proc/net/tcp")
+        .unwrap()
+        .lines()
+        .skip(1)
+        .filter(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.len() > 9 && fields[1] == local && fields[3] == "0A"
+        })
+        .filter_map(|line| line.split_whitespace().nth(9).unwrap().parse().ok())
+        .collect()
+}
+
+/// The descriptors of a process: its number and what it points at.
+fn descriptors_of(pid: u32) -> Vec<(OsString, PathBuf)> {
+    let folder = PathBuf::from(format!("/proc/{pid}/fd"));
+    fs::read_dir(&folder)
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            Some((entry.file_name(), fs::read_link(entry.path()).ok()?))
+        })
+        .collect()
+}
+
+/// Whether a descriptor points at a socket listening on one of these inodes.
+fn listens_on(target: &Path, inodes: &[u64]) -> bool {
+    target
+        .to_str()
+        .and_then(|target| target.strip_prefix("socket:["))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|rest| rest.parse::<u64>().ok())
+        .is_some_and(|inode| inodes.contains(&inode))
+}
+
+/// Whether a descriptor is close-on-exec, from its fdinfo flags.
+#[cfg(target_os = "linux")]
+fn close_on_exec(pid: u32, fd: &OsStr) -> bool {
+    let flags = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.display())).unwrap();
+    flags
+        .lines()
+        .find_map(|line| line.strip_prefix("flags:").map(str::trim))
+        .and_then(|value| u32::from_str_radix(value, 8).ok())
+        .is_some_and(|flags| flags & 0o2000000 != 0)
+}
+
+#[test]
+fn a_connection_made_before_the_server_starts_gets_an_answer() {
+    let sandbox = Sandbox::new();
+    // The test does what the starting command does: takes the lock, binds
+    // the port, then hands both to the server it starts.
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    let lock = state.try_lock().unwrap().expect("the lock is free");
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = web.local_addr().unwrap().port();
+    // A connection that arrives before any server runs waits in the queue.
+    let mut early = connect(port);
+    early
+        .write_all(b"GET /style.css HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        .unwrap();
+    early.shutdown(Shutdown::Write).unwrap();
+
+    let descriptors = [lock.as_raw_fd(), web.as_raw_fd()];
+    assert!(descriptors.iter().all(|&fd| fd >= 3), "{descriptors:?}");
+    let mut command = sandbox.command();
+    command
+        .args(["serve", "--port", &port.to_string()])
+        .stderr(Stdio::null())
+        .env(
+            "BRANCHPEEK_HANDOVER",
+            format!("{},{}", descriptors[0], descriptors[1]),
+        );
+    // SAFETY: the descriptors are this process's, and `fcntl` is safe to
+    // call between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in descriptors {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut server = Guarded(command.spawn().unwrap());
+    // Only the server holds them now.
+    drop(lock);
+    drop(web);
+
+    // The waiting connection is answered, not refused.
+    let reply = receive(&early).expect("an answer to the waiting connection");
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    assert_eq!(sandbox.servers().len(), 1);
+    sandbox.run(&["stop"]).success();
+    wait_until("no server", || sandbox.servers().is_empty());
+    server.0.wait().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_handed_over_descriptors_reach_no_child_of_the_server() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("handed");
+
+    // A `git` first on the path that writes out what it can see, then runs
+    // the real one.
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on the path");
+    let bin = sandbox.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let stand_in = bin.join("git");
+    fs::write(
+        &stand_in,
+        "#!/bin/sh\n{\n  for link in /proc/self/fd/*; do readlink \"$link\"; done\n  tr '\\0' '\\n' < /proc/self/environ\n} > \"$BRANCHPEEK_TEST_DUMP\"\nexec \"$BRANCHPEEK_TEST_REAL\" \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    let dump = sandbox.root.join("git-saw");
+    // The server this starts is the one that runs the stand-in.
+    let mut command = sandbox.command();
+    command
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var_os("PATH")
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            ),
+        )
+        .env("BRANCHPEEK_TEST_DUMP", &dump)
+        .env("BRANCHPEEK_TEST_REAL", &real)
+        .arg(&folder);
+    let address = Address::parse(&finish(command).success());
+    let server = sandbox.server();
+
+    // The command did hand them over: the server was started with the
+    // variable (this file keeps what a process was started with).
+    let started_with = fs::read(format!("/proc/{server}/environ")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&started_with).contains("BRANCHPEEK_HANDOVER="),
+        "the command handed nothing over"
+    );
+
+    // The lock and the listening socket are close-on-exec in the server.
+    let lock = sandbox.state().join("server.lock");
+    let inodes = listening_inodes(address.port);
+    assert!(!inodes.is_empty(), "nothing listens on {}", address.port);
+    let mut held = [None, None];
+    for (fd, target) in descriptors_of(server) {
+        if target == lock {
+            held[0] = Some(fd);
+        } else if listens_on(&target, &inodes) {
+            held[1] = Some(fd);
+        }
+    }
+    for (what, fd) in ["the lock", "the listening socket"].into_iter().zip(held) {
+        let fd = fd.unwrap_or_else(|| panic!("{what} is not among the server's descriptors"));
+        assert!(
+            close_on_exec(server, &fd),
+            "{what} ({}) is not close-on-exec",
+            fd.display()
+        );
+    }
+
+    // A request makes the server run git: the stand-in sees neither the
+    // lock, nor a socket, nor the handover.
+    address.facts();
+    let saw = fs::read_to_string(&dump).expect("the stand-in git ran");
+    assert!(!saw.contains("server.lock"), "{saw}");
+    assert!(!saw.contains("socket:["), "{saw}");
+    assert!(!saw.contains("BRANCHPEEK_HANDOVER"), "{saw}");
+    sandbox.run(&["stop"]).success();
+}
+
+/// Runs `serve` with a handover that must be refused, keeping `fds` open.
+fn a_handover_is_refused(
+    sandbox: &Sandbox,
+    value: &str,
+    port: &str,
+    fds: &[libc::c_int],
+    reason: &str,
+) {
+    assert!(fds.iter().all(|&fd| fd >= 3), "{fds:?}");
+    let fds = fds.to_vec();
+    let mut command = sandbox.command();
+    command
+        .args(["serve", "--port", port])
+        .env("BRANCHPEEK_HANDOVER", value);
+    // SAFETY: the descriptors are this process's; `fcntl` is safe here.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in &fds {
+                if libc::fcntl(*fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let ran = finish(command);
+    assert!(!ran.status.success(), "serve ran on: {}", ran.err);
+    assert!(ran.err.contains(reason), "{reason}: {}", ran.err);
+    wait_until("no server", || sandbox.servers().is_empty());
+}
+
+/// The state folder's free lock, held until dropped, and its descriptor.
+fn a_free_lock(sandbox: &Sandbox) -> (ServerLock, libc::c_int) {
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    let lock = state.try_lock().unwrap().expect("the lock is free");
+    let fd = lock.as_raw_fd();
+    (lock, fd)
+}
+
+#[test]
+fn a_handover_with_wrong_descriptor_numbers_is_refused() {
+    let sandbox = Sandbox::new();
+    // Not two numbers, then a number below three, then the same number
+    // twice. Nothing is handed over, so no descriptors need to be kept.
+    for (value, reason) in [
+        ("x,y", "two descriptor numbers"),
+        ("2,3", "two descriptors of its own"),
+        ("5,5", "two descriptors of its own"),
+    ] {
+        a_handover_is_refused(&sandbox, value, "0", &[], reason);
+    }
+}
+
+#[test]
+fn a_handover_lock_that_is_not_the_folders_free_lock_is_refused() {
+    let sandbox = Sandbox::new();
+    // The folder's lock file exists.
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    drop(state.try_lock().unwrap().expect("the lock is free"));
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    // Another free port, so a start that went past the lock would refuse it.
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let asked = other.local_addr().unwrap().port();
+    // The first descriptor is of another file than the lock.
+    let not_the_lock = File::create(sandbox.root.join("not-the-lock")).unwrap();
+    let fds = [not_the_lock.as_raw_fd(), web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        &asked.to_string(),
+        &fds,
+        "the handed-over lock is not",
+    );
+    // Then the lock file held by another open of it; the descriptor handed
+    // over is a second open, which holds no lock.
+    let holder = File::open(state.path().join("server.lock")).unwrap();
+    holder.try_lock().unwrap();
+    let handed = File::open(state.path().join("server.lock")).unwrap();
+    let fds = [handed.as_raw_fd(), web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "another process holds",
+    );
+}
+
+/// A listener that is not the one asked for: on another port, or not on
+/// 127.0.0.1. Binding 127.0.0.2 works on Linux, all of 127.0.0.0/8 being
+/// loopback there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_handover_socket_that_is_not_the_asked_one_is_refused() {
+    let sandbox = Sandbox::new();
+    let (_lock, lock_fd) = a_free_lock(&sandbox);
+    // On another port than the one asked for.
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = web.local_addr().unwrap().port();
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let asked = other.local_addr().unwrap().port();
+    assert_ne!(port, asked);
+    let fds = [lock_fd, web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        &asked.to_string(),
+        &fds,
+        &format!("the handed-over socket is on port {port}, not {asked}"),
+    );
+    // Not on 127.0.0.1.
+    let web = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).unwrap();
+    let fds = [lock_fd, web.as_raw_fd()];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "the handed-over socket is not on 127.0.0.1 but 127.0.0.2",
+    );
+}
+
+#[test]
+fn a_handover_socket_that_is_bound_but_not_listening_is_refused() {
+    let sandbox = Sandbox::new();
+    let (_lock, lock_fd) = a_free_lock(&sandbox);
+    // A socket that is bound but never listens on, made with libc. The port
+    // asked for is 0, so only the listening check can refuse it.
+    // SAFETY: the descriptor is this process's, the address lives through.
+    let fd = unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+        assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+        let mut address: libc::sockaddr_in = std::mem::zeroed();
+        address.sin_family = libc::AF_INET as libc::sa_family_t;
+        address.sin_addr.s_addr = u32::from_be(0x7F00_0001);
+        let bound = libc::bind(
+            fd,
+            &address as *const libc::sockaddr_in as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+        );
+        assert_eq!(bound, 0, "bind: {}", std::io::Error::last_os_error());
+        fd
+    };
+    let fds = [lock_fd, fd];
+    a_handover_is_refused(
+        &sandbox,
+        &format!("{},{}", fds[0], fds[1]),
+        "0",
+        &fds,
+        "the handed-over socket is not listening",
+    );
+    // SAFETY: the descriptor is this process's, and the child is gone.
+    unsafe { libc::close(fd) };
 }
 
 #[test]
@@ -1003,6 +1368,53 @@ fn a_linked_worktree_is_named_after_its_repository() {
         linked.display()
     );
     assert!(list.contains(&entry), "{list}");
+}
+
+#[test]
+fn the_button_prints_the_values_of_the_action() {
+    let sandbox = Sandbox::new();
+    // The address of `url`, to compare the button's against.
+    let printed = sandbox.run(&["url"]).success();
+    let entrance = Address::parse(&printed);
+
+    let ran = sandbox.run(&["button"]);
+    assert!(ran.status.success(), "{}", ran.err);
+    // Port 0 picked a port of its own, so the command carries `--port`.
+    let expected = format!(
+        "Name:        Branchpeek\n\
+         Command:     \"{BINARY}\" --port {} --click\n\
+         Preview URL: {}\n\
+         Open preview automatically when this action runs: on\n\
+         Stop this action when the thread settles: off\n",
+        entrance.port,
+        printed.trim_end()
+    );
+    assert_eq!(ran.out, expected);
+    // The warning is on standard error only.
+    assert_eq!(
+        ran.err,
+        "branchpeek: the address is private, do not put it in a repository.\n"
+    );
+}
+
+#[test]
+fn the_printed_command_runs_through_a_shell_and_opens_its_folder() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("pressed");
+    let ran = sandbox.run(&["button"]);
+    assert!(ran.status.success(), "{}", ran.err);
+    let command = ran
+        .out
+        .lines()
+        .find_map(|line| line.strip_prefix("Command:     "))
+        .expect("the command line");
+
+    // A shell in a folder of its own runs what the button printed, and the
+    // click opens that folder.
+    let mut run = sandbox.command_of(Path::new("sh"));
+    run.current_dir(&folder).args(["-c", command]);
+    let address = Address::parse(&finish(run).success());
+    assert_eq!(address.facts(), facts_of(&folder));
 }
 
 /// The settle time of most E tests: longer than a real server's, so that a

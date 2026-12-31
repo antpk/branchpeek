@@ -58,9 +58,6 @@
 - source_plan: `_bmad-output/plan-rendered-documents.md`
   summary: A hostile SVG picture (nested `use`, `pattern`, `mask` or `marker`) can freeze the tab that draws it. Possible remedy for part 6, not built: draw SVG in a sandboxed frame.
   evidence: 1.8 KB held the page for over 15 s. Reloading then shows Code for that file (the reload guard). A check of the SVG's markup was built and removed: it could be got around, stalled the server and refused ordinary pictures. Diagram frames had their own process in one Chromium measured, not in the headless one.
-- source_plan: `_bmad-output/plan-rendered-documents.md`
-  summary: `server::state::tests::only_one_holds_the_lock` fails now and then.
-  evidence: Seen twice in `npm run check` while building part 5; it passed on the next run. The test and its code are unchanged by part 5.
 - source_plan: `_bmad-output/plan-rendered-pages.md`
   summary: HTML and PDF sides scroll each on its own, while Markdown and notebooks scroll together. Left for the owner to decide after trying it.
   evidence: Each frame scrolls inside itself; the page does not link the two.
@@ -73,3 +70,9 @@
 - source_plan: `_bmad-output/plan-rendered-pages.md`
   summary: Text in a PDF that needs character maps or a missing standard font may not be drawn.
   evidence: Left out to save 1.5 MB; the page says so above the pages where pdf.js reports it.
+- source_plan: `_bmad-output/plan-t3-button.md`
+  summary: Listen-and-move for a tab that arrives before its command was not built. The known limit stays (a gap over 1 s opens the folder of the last used click).
+  evidence: In the T3 Code desktop app, connected remotely, three warm presses had the tab arrive 29 to 72 ms before the command started. That is far below the 1 s settle, but it is only three presses on one connection.
+- source_plan: `_bmad-output/plan-t3-button.md`
+  summary: A process being started holds the server's lock until it runs its program; a new start in that instant is about 100 ms slower and listens late.
+  evidence: The server starts git while it holds the lock. `stop` waits for the lock, and a command that finds it held tries again, so nothing hangs and there is never a second server.

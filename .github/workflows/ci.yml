@@ -29,3 +29,5 @@ jobs:
         env:
           # The PR head, so GitHub's temporary merge commit is not scanned.
           SCAN_REV: ${{ github.event.pull_request.head.sha || github.sha }}
+      # The downloads are static musl programs, so the Rust tests run as one too.
+      - run: cargo test --locked --target x86_64-unknown-linux-musl

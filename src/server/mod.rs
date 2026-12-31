@@ -39,6 +39,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::io::FromRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -48,7 +49,7 @@ use std::time::{Duration, Instant};
 use self::entrance::{Decision, Entrance, FolderId, TabId, Timing};
 use self::http::{Connection, ReadError, Response, Status};
 use self::pages::Route;
-use self::state::{Folders, Key, StateDir};
+use self::state::{Folders, Key, ServerLock, StateDir};
 
 /// The most connections served at once, on each of the two listeners.
 const MAX_CONNECTIONS: usize = 32;
@@ -110,23 +111,37 @@ impl Shared {
 pub unsafe fn serve(port: u16) -> io::Result<Outcome> {
     let timing = timing(std::env::var_os("BRANCHPEEK_ENTRANCE_MS").as_deref())?;
     let state = StateDir::prepare(state::locate(|name| std::env::var_os(name))?)?;
+    // The starting command may have handed over its lock and a listening
+    // socket, so that a connection arriving before this process is up waits
+    // in the queue instead of being refused.
+    let (handed_lock, handed_web) = match Handover::take(&state, port)? {
+        Some(handover) => (Some(handover.lock), Some(handover.web)),
+        None => (None, None),
+    };
     // Held until the process ends.
-    let Some(_lock) = state.try_lock()? else {
-        return Ok(Outcome::AlreadyRunning);
+    let _lock = match handed_lock {
+        Some(lock) => lock,
+        None => match state.try_lock()? {
+            Some(lock) => lock,
+            None => return Ok(Outcome::AlreadyRunning),
+        },
     };
     let key = state.key()?;
     let identity = state::program_identity()?;
 
     // TCP first, so that an answering socket means the page is ready.
-    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!(
-                "cannot listen on 127.0.0.1:{port}: {e}; \
-                 choose another port with --port or BRANCHPEEK_PORT"
-            ),
-        )
-    })?;
+    let web = match handed_web {
+        Some(web) => web,
+        None => TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "cannot listen on 127.0.0.1:{port}: {e}; \
+                     choose another port with --port or BRANCHPEEK_PORT"
+                ),
+            )
+        })?,
+    };
     let port = web.local_addr()?.port();
     let socket = state.socket_path();
     match fs::remove_file(&socket) {
@@ -166,6 +181,102 @@ pub unsafe fn serve(port: u16) -> io::Result<Outcome> {
         || Ok(control.accept()?.0),
         move |stream| command(&shared, stream),
     )
+}
+
+/// The lock and the listening socket the starting command handed over, so
+/// that the port is already listening when the command returns.
+struct Handover {
+    lock: ServerLock,
+    web: TcpListener,
+}
+
+impl Handover {
+    /// Reads `BRANCHPEEK_HANDOVER`, or `None` when it is not set, in which
+    /// case `serve` goes on as it always has. Sets both descriptors
+    /// close-on-exec and removes the variable before any thread or git
+    /// process can inherit them, then checks that the lock is the folder's
+    /// and free to hold, and that the socket listens on 127.0.0.1 at the
+    /// asked port.
+    fn take(state: &StateDir, port: u16) -> io::Result<Option<Self>> {
+        let Some(value) = std::env::var_os("BRANCHPEEK_HANDOVER") else {
+            return Ok(None);
+        };
+        // SAFETY: the caller has started no other thread, and neither have we.
+        unsafe { std::env::remove_var("BRANCHPEEK_HANDOVER") };
+        let numbers: Option<[libc::c_int; 2]> = value.to_str().and_then(|value| {
+            value
+                .split(',')
+                .map(|part| part.parse().ok())
+                .collect::<Option<Vec<_>>>()
+                .and_then(|numbers| numbers.try_into().ok())
+        });
+        let Some([lock_fd, web_fd]) = numbers else {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "BRANCHPEEK_HANDOVER must be two descriptor numbers",
+            ));
+        };
+        if lock_fd < 3 || web_fd < 3 || lock_fd == web_fd {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "BRANCHPEEK_HANDOVER must name two descriptors of its own",
+            ));
+        }
+        for fd in [lock_fd, web_fd] {
+            // SAFETY: both are descriptors of this process.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        let lock = state.adopt_lock(lock_fd)?;
+        // SAFETY: the descriptor is this process's, and nothing else uses
+        // it; ownership passes to the listener, which closes it when
+        // dropped.
+        let web = unsafe { TcpListener::from_raw_fd(web_fd) };
+        let address = web.local_addr()?;
+        if address.ip() != Ipv4Addr::LOCALHOST {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "the handed-over socket is not on 127.0.0.1 but {}",
+                    address.ip()
+                ),
+            ));
+        }
+        if port != 0 && address.port() != port {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "the handed-over socket is on port {}, not {port}",
+                    address.port()
+                ),
+            ));
+        }
+        // Listening, so that a socket only connected to something is
+        // refused rather than accepted on forever.
+        let mut listening: libc::c_int = 0;
+        let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: `listening` and `length` live through the call.
+        if unsafe {
+            libc::getsockopt(
+                web_fd,
+                libc::SOL_SOCKET,
+                libc::SO_ACCEPTCONN,
+                &mut listening as *mut libc::c_int as *mut libc::c_void,
+                &mut length,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if listening == 0 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "the handed-over socket is not listening",
+            ));
+        }
+        Ok(Some(Self { lock, web }))
+    }
 }
 
 /// The entrance timing: the default, or `settle,lookback,wait` in milliseconds
