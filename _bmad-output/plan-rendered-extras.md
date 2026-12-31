@@ -60,7 +60,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 ## Tasks & Acceptance
 
 **Execution:** (one Qwen task each)
-- [ ] `page/src/markdown-html.ts`, `test/markdown-html.test.ts` -- pure linear tag tokenizer with the allow list and attribute checks (H4-H8)
+- [x] `page/src/markdown-html.ts`, `test/markdown-html.test.ts` -- pure linear tag tokenizer with the allow list and attribute checks (H4-H8)
 - [ ] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
 - [ ] same -- `picture`/`source` for the colour scheme
 - [ ] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
@@ -73,6 +73,17 @@ context: ['AGENTS.md', 'docs/plan.md']
 - WHEN one linked side is scrolled, the system shall move the other once and not move the first again.
 
 ## Implementation Notes
+
+**Item 1 -- `page/src/markdown-html.ts`, `test/markdown-html.test.ts` (done, tests pass).**
+
+- `htmlTokens(html): Piece[]` splits one raw HTML string: comments dropped through `dropComments` (an unclosed one stays as text), attribute values through `decodeEntities`, both from `markdown-rules.ts`.
+- A well-formed tag of a name that is not allowed is a `literal`; a raw-content element is one `literal` from its opening tag up to and including its matching `</name >` (case-insensitive), or to the end of the file. The closer search steps one character past each `<` it checks and never lower-cases the whole string, so it is linear.
+- Anything that is not a well-formed tag becomes text and merges with the text around it; an unquoted value or attribute name stops at `<` and scanning resumes there; an unterminated quoted value takes the rest of the file as text; a quote where a name should be ends the tag as text. Every character stays in some piece.
+- The first occurrence of an attribute name wins, even when its value fails its rule. Rules are looked up with `Object.hasOwn`, so names such as `__proto__` or `constructor` find no rule and are never set on the attrs object.
+- `source` is dropped whole, with no piece, unless its media is exactly `(prefers-color-scheme: dark)` or `(prefers-color-scheme: light)` and its srcset is one address (no whitespace, no comma).
+- Files touched: `page/src/markdown-html.ts` (new), `test/markdown-html.test.ts` (new), this plan file. Nothing else; nothing imports the new module yet, so `page/dist` and Rust are untouched.
+- Verified per this run's brief: `npm test` (191 pass, 19 new, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), and `node scripts/scan.ts` clean. The timing suite scans 8 hostile inputs of 512 KiB in about 190 ms together. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the whole plan and later items.
+- Matrix audit, rows in this item's scope: H4 -- close pieces carry their raw text and a lone `</div>` stands alone (the renderer decides stray closes, item 2); H5 -- raw-content and disallowed-name tests; H6 -- the attribute tests; H7 -- `javascript:` hrefs are returned as-is (classify runs in item 2); H8 -- the 512 KiB timing tests (`MAX_DEPTH`/`MAX_ELEMENTS` are the renderer's, item 2). All covering tests ran and passed. H1-H3 and S1-S4 belong to later items of this plan.
 
 ## Plan Change Log
 
