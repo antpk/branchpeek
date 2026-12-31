@@ -3,9 +3,8 @@
 
 import { loadPicture } from "../loader.ts";
 import {
-  BROKEN_PICTURE,
   bytesRoute,
-  LARGE_PICTURE,
+  PICTURE_REFUSED,
   pictureFacts,
   pictureSide,
   sidePath,
@@ -34,10 +33,7 @@ export const drawPicture: Renderer = async ({
     signal,
   );
   if (typeof image === "string") {
-    return paragraph(
-      "rendered-note",
-      image === "too_large" ? LARGE_PICTURE : BROKEN_PICTURE,
-    );
+    return paragraph("rendered-note", PICTURE_REFUSED[image]);
   }
   // Decoded before it is put in, so that a swap does not flicker.
   await image.decode().catch(() => {});

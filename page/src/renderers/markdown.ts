@@ -24,9 +24,8 @@ import {
 } from "../markdown-rules.ts";
 import type { Chosen } from "../pane.ts";
 import {
-  BROKEN_PICTURE,
   bytesRoute,
-  LARGE_PICTURE,
+  PICTURE_REFUSED,
   type Side,
   sidePath,
   textSide,
@@ -459,10 +458,7 @@ async function loadPictures(page: Page, signal: AbortSignal): Promise<void> {
       const image = await load;
       if (signal.aborted) return;
       if (typeof image === "string") {
-        instead(
-          picture,
-          image === "too_large" ? LARGE_PICTURE : BROKEN_PICTURE,
-        );
+        instead(picture, PICTURE_REFUSED[image]);
         return;
       }
       const copy = image.cloneNode() as HTMLImageElement;

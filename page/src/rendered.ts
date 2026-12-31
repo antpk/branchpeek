@@ -54,6 +54,11 @@ export function sameText(a: Versions, b: Versions): boolean {
 export const BROKEN_PICTURE =
   "This cannot be shown as a picture: the file does not hold one, or it is broken.";
 export const LARGE_PICTURE = "Too large to show.";
+export const PICTURE_REFUSED = {
+  broken: BROKEN_PICTURE,
+  too_large: LARGE_PICTURE,
+  too_complex: "This drawing is too complex to show. Code shows its text.",
+};
 
 /**
  * What to do with one side of a picture: say a sentence, or ask for its bytes.

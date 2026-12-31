@@ -108,7 +108,7 @@ export async function getVersions(
 export async function whyNoPicture(
   route: string,
   signal: AbortSignal,
-): Promise<"broken" | "too_large" | "busy"> {
+): Promise<"broken" | "too_large" | "too_complex" | "busy"> {
   const limit = AbortSignal.timeout(ANSWER_TIME);
   const lost = () => {
     if (signal.aborted) return new Failure("aborted", "");
@@ -131,9 +131,8 @@ export async function whyNoPicture(
   } catch {
     throw lost();
   }
-  if ((body as { error?: unknown } | null)?.error === "too_large") {
-    return "too_large";
-  }
+  const code = (body as { error?: unknown } | null)?.error;
+  if (code === "too_large" || code === "too_complex") return code;
   const error = understood(() => parseError(body));
   if (error.error === "busy") return "busy";
   throw new Failure(error.error, error.message);
