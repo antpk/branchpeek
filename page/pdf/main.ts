@@ -203,6 +203,8 @@ addEventListener("message", (event) => {
     settle();
     return;
   }
+  // Following is not wired up yet: the frame stays where it is.
+  if (message.type === "follow") return;
   if (opened) return;
   opened = true;
   pending = message.scroll;
@@ -237,6 +239,6 @@ addEventListener("scroll", () => {
   // The place at the end of the wait, so the last one is never lost.
   setTimeout(() => {
     waiting = false;
-    reply({ type: "scroll", top: scrollY, left: scrollX });
+    reply({ type: "scroll", top: scrollY, left: scrollX, lead: null });
   }, 100);
 });

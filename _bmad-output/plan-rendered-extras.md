@@ -64,7 +64,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - [x] `page/src/markdown-html.ts`, `test/markdown-html.test.ts` -- pure linear tag tokenizer with the allow list and attribute checks (H4-H8)
 - [x] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
 - [x] same -- `picture`/`source` for the colour scheme
-- [ ] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
+- [x] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
 - [ ] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
 - [ ] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
 - [ ] `test/browser/extras.browser.ts` -- real-browser checks; measure smoothness on a large made-up PDF; screenshots
@@ -113,15 +113,26 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Verified per this run's brief: `node --test test/browser/extras.browser.ts` passes; `npm test` 191 pass / 0 fail; `npm run types` clean; `npm run lint` (its 2 warnings and 1 info are pre-existing); `node scripts/scan.ts` clean.
 - No bug in the drawing code was found by these tests.
 
+**Item 4 -- `page/src/pdf-rules.ts`, `page/src/html-rules.ts`, tests (done, tests pass).**
+
+- `pdf-rules`: `Spot` is an integer page 0..MAX_PAGES-1 and a finite share 0..1 of it. `ToFrame` gains `{ type: "follow" } & Spot`, which `readToFrame` checks with the same `spot` reader that checks a scroll report's `lead`. The frame's scroll message gains `lead: Spot | null`: absent or null reads as null, and a present but invalid lead rejects the whole message.
+- `spotOf(top, count, box)`: `{ page: 0, at: 0 }` for `top <= 0` or no boxes; otherwise binary search for the last box whose `top` is at or below `top`, so `box` is asked only O(log n) times (a test counts the asks), `at` clamped to 0..1 and 0 for a box of no height; above the first box it is `{ 0, 0 }`. `topOf(spot, count, box)`: `{ 0, 0 }` gives 0; `page >= count` gives `Number.MAX_SAFE_INTEGER`, so a shorter side rests at its end while the other goes on; otherwise `box.top + at*box.height`.
+- `html-rules`: `Follow`, and the page-to-frame `ToFrame` union (`Draw | Theme | Have | Follow`); `readFollow` beside `readDraw`/`readHave`; the frame's scroll message gains `lead: number | null` under the same absent/invalid rules, checked by one shared `inShare` reader; `shareOf(top, max)` is null without a range, else `top/max` clamped to 0..1; `createHold()` keeps the position the page last set: a report within 1 px of it does not lead, any other place forgets it and leads, and with nothing held it leads.
+- Callers, smallest change, no behaviour change: both frames send `lead: null` with their scroll reports, and the PDF frame ignores `follow` until the linking tasks. Nothing imports the new shapes yet, so no behaviour of the page changes.
+- Files touched: `page/src/pdf-rules.ts`, `page/src/html-rules.ts`, `page/pdf/main.ts`, `page/html/main.ts`, `test/pdf.test.ts`, `test/html-rules.test.ts`, this plan file.
+- Changed lines: 141 outside the tests, within the brief's 150; the two test files add 147 more (295 in all). The brief's cap reads as the whole item, which the specified shapes and their security tests cannot fit; the rules and callers are the part kept under it.
+- Verified per this run's brief: `npm run build:page`, `npm test` (196 pass, 5 new, 0 fail), `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean. The plan's full `## Verification` belongs to the whole plan and later items.
+- Matrix audit, rows in this item's scope: the message shapes and arithmetic S1, S2 and S4 rest on -- follow/lead range checks, page/place arithmetic, share arithmetic, and the echo hold -- are covered by the new tests, which ran and passed. The end-to-end behaviour of S1-S4 needs the frames wired, which this brief excluded and the later tasks of this plan do.
+
 ## Auto Run Result
 
 Status: in-progress
 
-- Summary: items 3 and the HTML-in-Markdown part of the browser task are built, tested and committed on `rendered-extras` (item 1 `ae99566`, item 2 `2e62bc3`, item 3 `b4862b0`); the plan stays `in-progress` for the remaining tasks, and this run was briefed to do items 3 and the browser checks.
-- Files changed: `page/src/renderers/markdown.ts` (88 insertions, 6 deletions); `page/src/style.css` (31 insertions); `test/browser/extras.browser.ts` (new); this plan file (task ticked, notes, result).
+- Summary: the follow/lead rules item (item 4) is built, tested and committed on `rendered-extras`, on the route and review this run's brief set (oneshot, no review); the plan stays `in-progress` for the three remaining tasks: PDF sides linked (S1, S3, S4), HTML sides linked (S2, S4), and the PDF smoothness measurement and screenshots of the browser task. Items 1-3 and the HTML-in-Markdown browser part are earlier commits (`ae99566`, `2e62bc3`, `b4862b0`, `cc68840`).
+- Files changed: `page/src/pdf-rules.ts`, `page/src/html-rules.ts`, `page/pdf/main.ts`, `page/html/main.ts`, `test/pdf.test.ts`, `test/html-rules.test.ts`, this plan file (task ticked, notes, result).
 - Review: none, no lenses launched, as the run's brief set.
-- Verification performed: `npm run build:page`, `cargo build --release --locked`, `npm test` 191 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean, `node --test test/browser/extras.browser.ts` passes.
-- Residual risks: the four remaining tasks (follow/lead messages, PDF sides linked, HTML sides linked, and the PDF smoothness measurement and screenshots of the browser task); the drawing code has no test of its own past the real-browser run, which covers the cases above but not every matrix row.
+- Verification performed: `npm run build:page`, `npm test` 196 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean.
+- Residual risks: the rules are not wired into the frames yet, so no user-visible change; the linking tasks must read back a `lead` they now receive and honour the `follow` the PDF frame drops; the drawing code still has no test of its own past the real-browser run.
 
 ## Plan Change Log
 

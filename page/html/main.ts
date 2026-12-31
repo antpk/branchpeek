@@ -447,7 +447,12 @@ function watch(): void {
     // The place at the end of the wait, so the last one is never lost.
     later(() => {
       waiting = false;
-      reply({ type: "scroll", top: window.scrollY, left: window.scrollX });
+      reply({
+        type: "scroll",
+        top: window.scrollY,
+        left: window.scrollX,
+        lead: null,
+      });
     }, 100);
   });
 }

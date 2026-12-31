@@ -73,13 +73,16 @@ export function codeVersions({ old, new: after }: Versions): Versions {
 export const losesText = (kind: string) => kind === "cMapUrl";
 
 export type Place = { top: number; left: number };
+/** A place within the pages: an integer page, and a share of that page. */
+export type Spot = { page: number; at: number };
 export type ToFrame =
   | { type: "open"; bytes: ArrayBuffer; scroll: Place }
-  | ({ type: "scroll" } & Place);
+  | ({ type: "scroll" } & Place)
+  | ({ type: "follow" } & Spot);
 export type FromFrame =
   | { type: "ok" }
   | { type: "failed"; locked: boolean }
-  | ({ type: "scroll" } & Place)
+  | ({ type: "scroll" } & Place & { lead: Spot | null })
   | { type: "key"; key: string };
 
 type Fields = Record<string, unknown>;
@@ -93,6 +96,20 @@ function place(data: unknown): Place | null {
     : null;
 }
 
+function spot(data: unknown): Spot | null {
+  const { page, at } = fields(data);
+  return typeof page === "number" &&
+    Number.isInteger(page) &&
+    page >= 0 &&
+    page < MAX_PAGES &&
+    typeof at === "number" &&
+    Number.isFinite(at) &&
+    at >= 0 &&
+    at <= 1
+    ? { page, at }
+    : null;
+}
+
 export function readToFrame(data: unknown): ToFrame | null {
   const { type, bytes, scroll } = fields(data);
   if (type === "open") {
@@ -100,6 +117,10 @@ export function readToFrame(data: unknown): ToFrame | null {
     return bytes instanceof ArrayBuffer && at
       ? { type, bytes, scroll: at }
       : null;
+  }
+  if (type === "follow") {
+    const where = spot(data);
+    return where ? { type, ...where } : null;
   }
   const at = type === "scroll" ? place(data) : null;
   return at ? { type: "scroll", ...at } : null;
@@ -114,7 +135,61 @@ export function readFromPdf(data: unknown): FromFrame | null {
     return typeof key === "string" && isPageKey(key) ? { type, key } : null;
   }
   const at = type === "scroll" ? place(data) : null;
-  return at ? { type: "scroll", ...at } : null;
+  if (!at) return null;
+  const { lead } = fields(data);
+  if (lead === undefined || lead === null) {
+    return { type: "scroll", ...at, lead: null };
+  }
+  const where = spot(lead);
+  return where ? { type: "scroll", ...at, lead: where } : null;
+}
+
+/**
+ * Where `top` pixels down the pages are: the last page that begins at or
+ * before that place, and the share of it. `box` is asked only O(log n) times.
+ */
+export function spotOf(
+  top: number,
+  count: number,
+  box: (index: number) => { top: number; height: number },
+): Spot {
+  if (top <= 0 || count <= 0) return { page: 0, at: 0 };
+  let low = 0;
+  let high = count - 1;
+  let found = -1;
+  let where: { top: number; height: number } | null = null;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const shape = box(middle);
+    if (shape.top <= top) {
+      found = middle;
+      where = shape;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (where === null) return { page: 0, at: 0 };
+  if (where.height <= 0) return { page: found, at: 0 };
+  return {
+    page: found,
+    at: Math.min(1, Math.max(0, (top - where.top) / where.height)),
+  };
+}
+
+/**
+ * Where `spot` is in pixels. A spot past the last page is the far end: the
+ * shorter side rests there while the other goes on.
+ */
+export function topOf(
+  spot: Spot,
+  count: number,
+  box: (index: number) => { top: number; height: number },
+): number {
+  if (spot.page === 0 && spot.at === 0) return 0;
+  if (spot.page >= count) return Number.MAX_SAFE_INTEGER;
+  const { top, height } = box(spot.page);
+  return top + spot.at * height;
 }
 
 /** The scale to draw a page at, to fill `width` pixels of the screen. */
