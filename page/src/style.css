@@ -770,6 +770,46 @@ button[aria-disabled="true"] {
   color: var(--muted);
 }
 
+/* Its source, until a frame has drawn it. */
+.diagram {
+  position: relative;
+  overflow: hidden;
+  text-align: left;
+}
+
+.markdown .diagram {
+  margin: 0 0 1rem;
+}
+
+.diagram > pre {
+  overflow: auto;
+}
+
+.markdown .diagram > pre {
+  margin: 0;
+}
+
+.diagram-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.diagram iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+/* Laid out to be measured, but not seen and not in the way. */
+.diagram iframe.drawing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* The same gutter for all, so that the headings stand over the columns. */
 #code,
 #rendered,

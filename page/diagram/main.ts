@@ -2,8 +2,8 @@
 // has an opaque origin and takes its text from a reviewed file, so it tells the
 // page only whether it drew and how high: never the SVG or an error's text.
 import mermaid from "mermaid";
+import { MAX_EDGES, MAX_TEXT, tooLarge } from "../src/diagram-rules.ts";
 
-const MAX_TEXT = 20_000;
 // A wide diagram shrinks to this much of its own size, then scrolls sideways.
 const MIN_SCALE = 0.6;
 
@@ -24,7 +24,10 @@ addEventListener("message", (event) => {
   }
   taken = true;
   void draw(data.source, data.dark).then(
-    (height) => reply({ state: "ok", height }),
+    (height) => {
+      reply({ state: "ok", height });
+      follow(height);
+    },
     () => reply({ state: "failed" }),
   );
 });
@@ -34,9 +37,22 @@ function reply(message: Reply): void {
   window.parent.postMessage(message, "*");
 }
 
+// Another width of the frame makes another height of the drawing.
+function follow(first: number): void {
+  const box = document.getElementById("drawn");
+  if (!box) return;
+  let last = first;
+  new ResizeObserver(() => {
+    const height = Math.ceil(box.getBoundingClientRect().height);
+    if (height === last) return;
+    last = height;
+    reply({ state: "ok", height });
+  }).observe(box);
+}
+
 async function draw(source: string, dark: boolean): Promise<number> {
   // Mermaid would draw a notice of its own in place of a text that is too long.
-  if (source.length > MAX_TEXT) throw new Error("too long");
+  if (tooLarge(source)) throw new Error("too large");
   // The frame stays see-through only while both sides have the same scheme.
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
   mermaid.initialize({
@@ -48,7 +64,7 @@ async function draw(source: string, dark: boolean): Promise<number> {
     class: { htmlLabels: false },
     theme: dark ? "dark" : "default",
     maxTextSize: MAX_TEXT,
-    maxEdges: 300,
+    maxEdges: MAX_EDGES,
     suppressErrorRendering: true,
     // What a diagram's own directive or front matter may not set, at any depth.
     secure: [
@@ -65,6 +81,7 @@ async function draw(source: string, dark: boolean): Promise<number> {
       "dompurifyConfig",
     ],
   });
+  await measurable();
   const { svg } = await mermaid.render("diagram", source);
   // Parsed apart from the document, so that no link is ever in the page.
   const holder = document.createElement("template");
@@ -81,6 +98,26 @@ async function draw(source: string, dark: boolean): Promise<number> {
   }
   // With the box's own scroll bar, if the diagram is wider than the frame.
   return Math.ceil(box.getBoundingClientRect().height);
+}
+
+/**
+ * Waits until text can be measured. A frame in a process that is running
+ * already may load before the page has told it its size, and Mermaid then
+ * fails. Not `requestAnimationFrame`: a frame out of view gets none.
+ */
+async function measurable(): Promise<void> {
+  const ns = "http://www.w3.org/2000/svg";
+  // The page's time limit ends a wait that does not end.
+  for (;;) {
+    const svg = document.createElementNS(ns, "svg");
+    const text = svg.appendChild(document.createElementNS(ns, "text"));
+    text.textContent = "x";
+    document.body.append(svg);
+    const { width, height } = text.getBBox();
+    svg.remove();
+    if (width > 0 || height > 0) return;
+    await new Promise((done) => setTimeout(done, 20));
+  }
 }
 
 /** Leaves nothing that a click could follow. */

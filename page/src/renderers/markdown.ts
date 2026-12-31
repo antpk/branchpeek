@@ -5,6 +5,8 @@
 import { getSharedHighlighter } from "@pierre/diffs";
 import { Lexer, type Token, type Tokens } from "marked";
 import { failureOf } from "../api.ts";
+import { diagramBlock } from "../diagram.ts";
+import { MAX_DIAGRAMS, TOO_MANY } from "../diagram-rules.ts";
 import { LANGUAGES, type Language, languageFor } from "../highlight.ts";
 import { loadPicture } from "../loader.ts";
 import {
@@ -59,6 +61,7 @@ type Page = {
   links: { link: HTMLAnchorElement; path: string; title: string }[];
   pictures: Picture[];
   codes: Code[];
+  diagrams: number;
 };
 
 /** Thrown when a document has drawn all it may. */
@@ -261,14 +264,29 @@ function codeBlock(page: Page, parent: Node, token: Tokens.Code): void {
   const name = (token.lang ?? "").trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
   const pre = make(page, "pre", parent);
   pre.tabIndex = 0;
-  // What a diagram drawer looks for: `pre[data-lang="mermaid"]`.
   if (name) pre.dataset.lang = name;
   const code = make(page, "code", pre);
   code.textContent = token.text;
+  if (name === "mermaid") {
+    drawable(page, parent, pre, token.text);
+    return;
+  }
   const language = fenceLanguage(name);
   if (language !== "text") {
     page.codes.push({ code, language, text: token.text });
   }
+}
+
+/** A fenced Mermaid block: its source, with a drawing in its place. */
+function drawable(page: Page, parent: Node, pre: Node, source: string): void {
+  if (++page.diagrams > MAX_DIAGRAMS) {
+    const note = make(page, "p", parent, "diagram-note");
+    note.textContent = TOO_MANY;
+    parent.appendChild(pre);
+    return;
+  }
+  const title = `Diagram ${page.diagrams} of the ${page.side} version of ${page.from}`;
+  parent.appendChild(diagramBlock(source, title, pre as HTMLElement));
 }
 
 function draw(page: Page, parent: Node, token: Token, depth: number): void {
@@ -490,6 +508,7 @@ export const drawMarkdown: Renderer = async ({
     links: [],
     pictures: [],
     codes: [],
+    diagrams: 0,
   };
   const made = document.createElement("article");
   made.className = "markdown";

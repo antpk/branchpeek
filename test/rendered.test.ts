@@ -42,7 +42,10 @@ test("pictures and tables have a rendered view", () => {
   for (const name of ["a.csv", "d/b.TSV"]) {
     assert.equal(renderKind(name), "table", name);
   }
-  for (const name of ["a.mdx", "b.csvx", "c.mmd", "png", "a.png/b", "a.svgz"]) {
+  for (const name of ["a.mmd", "d/b.Mermaid"]) {
+    assert.equal(renderKind(name), "diagram", name);
+  }
+  for (const name of ["a.mdx", "b.csvx", "png", "a.png/b", "a.svgz"]) {
     assert.equal(renderKind(name), null, name);
   }
 });

@@ -1,6 +1,7 @@
 // The Rendered view: a box for each side, filled by the renderer of the file's
 // kind. Nothing is put on the page before every side is ready.
 
+import { watchDiagrams } from "./diagram.ts";
 import type { Versions } from "./model.ts";
 import type { Chosen } from "./pane.ts";
 import {
@@ -11,6 +12,7 @@ import {
   sidePath,
   sidesOf,
 } from "./rendered.ts";
+import { drawDiagram } from "./renderers/diagram.ts";
 import { drawMarkdown } from "./renderers/markdown.ts";
 import { drawPicture } from "./renderers/picture.ts";
 import { drawTable } from "./renderers/table.ts";
@@ -44,6 +46,7 @@ const RENDERERS: Record<Kind, Renderer> = {
   picture: drawPicture,
   table: drawTable,
   markdown: drawMarkdown,
+  diagram: drawDiagram,
 };
 
 export type Drawing = {
@@ -67,6 +70,8 @@ export function setUpRenderedView(
   open: (number: number) => void,
 ) {
   let drawn: Drawing | null = null;
+  // Ends the drawing of the diagrams that are on the page.
+  let unwatch = () => {};
   // Where `restore` put the view, until the person moves it.
   let restored: (() => void) | null = null;
   for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) {
@@ -151,7 +156,9 @@ export function setUpRenderedView(
         ),
       };
       drawn = made;
+      unwatch();
       area.replaceChildren(...made.boxes.map(({ box }) => box));
+      unwatch = watchDiagrams(area);
     },
     /**
      * Comes back to where the drawing before was, or with none, `top` pixels
@@ -179,6 +186,7 @@ export function setUpRenderedView(
     clear(): void {
       drawn = null;
       kept = null;
+      unwatch();
       area.replaceChildren();
     },
     /** Every side that is drawn, shown or not. */

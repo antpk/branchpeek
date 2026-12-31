@@ -7,12 +7,13 @@ import { byteSize, shortCommit } from "./view.ts";
 
 export type Side = "old" | "new";
 /** Each kind has one renderer module in renderers/. */
-export type Kind = "picture" | "table" | "markdown";
+export type Kind = "picture" | "table" | "markdown" | "diagram";
 
 const KINDS: [Kind, RegExp][] = [
   ["picture", PICTURE_NAME],
   ["table", /\.[ct]sv$/i],
   ["markdown", /\.(md|markdown)$/i],
+  ["diagram", /\.(mmd|mermaid)$/i],
 ];
 
 /** How a file of this name is rendered, or null: then it is only code. */
