@@ -458,6 +458,8 @@ test("the two sides of a changed PDF scroll together", {
       "!document.getElementById('one-side').hidden",
       "the side buttons",
     );
+    // The frame has its new width before the reader scrolls it.
+    await pause(300);
     await toSpot(newFrame, 1, 0.5);
     // The follow reaches the hidden side without moving the shown one, so
     // the new frame stays where it was put. Checked before the swap, because

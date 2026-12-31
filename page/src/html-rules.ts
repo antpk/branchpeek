@@ -205,20 +205,26 @@ export function shareOf(top: number, max: number): number | null {
 
 /**
  * The position the page last told the frame to take. A report from there is
- * the frame's own echo, not a move of the reader; any other place is a move.
+ * the frame's own echo, not a move of the reader. `layout` names the sizes the
+ * position was taken in: a move that comes with other sizes is the layout's
+ * doing, such as a clamp at the end, and is not the reader either.
  */
 export function createHold(): {
-  hold(y: number): void;
-  leads(y: number): boolean;
+  hold(y: number, layout: string): void;
+  leads(y: number, layout: string): boolean;
 } {
-  let held: number | null = null;
+  let held: { y: number; layout: string } | null = null;
   return {
-    hold(y: number) {
-      held = y;
+    hold(y, layout) {
+      held = { y, layout };
     },
-    leads(y: number) {
+    leads(y, layout) {
       if (held === null) return true;
-      if (Math.abs(y - held) <= 1) return false;
+      if (held.layout !== layout) {
+        held = { y, layout };
+        return false;
+      }
+      if (Math.abs(y - held.y) <= 1) return false;
       held = null;
       return true;
     },

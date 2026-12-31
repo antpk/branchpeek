@@ -80,6 +80,9 @@ let pending: Place | null = null;
 let target: Spot | null = null;
 /** The place the page last set, so that its echo does not lead. */
 const hold = createHold();
+/** The sizes a place belongs to: a move across a change of them is no lead. */
+const layout = () =>
+  `${document.documentElement.scrollHeight} ${innerWidth} ${innerHeight}`;
 
 /** A page box's place in the document: its top and its height. */
 function box(index: number): { top: number; height: number } {
@@ -92,13 +95,13 @@ function apply(): void {
   if (!target || !pdf || document.documentElement.clientWidth === 0) return;
   // The reader moved the view away from the place the page last put it: the
   // target is done, and putting the view back would hide that move.
-  if (hold.leads(scrollY)) {
+  if (hold.leads(scrollY, layout())) {
     target = null;
     return;
   }
   const to = topOf(target, pages.length, box);
   scrollTo({ top: to, left: scrollX, behavior: "instant" });
-  hold.hold(scrollY);
+  hold.hold(scrollY, layout());
 }
 
 /** The page in the middle of the view, among those near it. */
@@ -179,7 +182,7 @@ async function draw(): Promise<void> {
 function settle(): void {
   if (!pending || !pdf || document.documentElement.clientWidth === 0) return;
   scrollTo(pending.left, pending.top);
-  hold.hold(scrollY);
+  hold.hold(scrollY, layout());
   pending = null;
 }
 
@@ -261,28 +264,21 @@ addEventListener("message", (event) => {
 });
 
 let resizing: ReturnType<typeof setTimeout>;
-// While the frame has no size its view is dropped, and coming back lands
-// somewhere the reader did not choose. That landing is not the reader, so it
-// leads nothing: the place it lands at is taken as held at once.
-let landed = false;
+// A move that comes with a resize is the layout's doing, and coming back from
+// no size lands where the reader did not choose. Both are taken as held at
+// once, or put where the page wants them, so that neither leads the other side.
+function rest(): void {
+  if (document.documentElement.clientWidth === 0) return;
+  settle();
+  if (target) apply();
+  else hold.hold(scrollY, layout());
+}
 addEventListener("resize", () => {
-  const hasSize = document.documentElement.clientWidth > 0;
-  if (hasSize && !landed) {
-    landed = true;
-    // Land at once, before the landing's scroll event can report the dropped
-    // place as a lead. settle and apply each take the place they land at as
-    // held; with neither waiting, the view is where the reader left it across
-    // the size change, and a scroll from there is the reader's, so it leads.
-    settle();
-    apply();
-  }
-  if (!hasSize) landed = false;
+  rest();
   clearTimeout(resizing);
   resizing = setTimeout(() => {
     settle();
-    // A follow that arrived while the frame had no size lands now.
     apply();
-    hold.hold(scrollY);
     void draw();
   }, 100);
 });
@@ -297,7 +293,7 @@ addEventListener("scroll", () => {
   // The reader moved: the target is done. Seen here and now, so a page that
   // is still being drawn cannot put the view back at the target and keep it
   // alive past the move that ended it.
-  if (target !== null && hold.leads(scrollY)) target = null;
+  if (target !== null && hold.leads(scrollY, layout())) target = null;
   if (waiting) return;
   waiting = true;
   // One report per frame, from the place at the end of it, so the last one
@@ -307,13 +303,13 @@ addEventListener("scroll", () => {
     // A frame with no size has no view of its own: its place is the one the
     // page gives it, and its scroll event is the landing, not the reader.
     const sized = document.documentElement.clientWidth > 0;
-    const isLead = sized && pages.length > 0 && hold.leads(scrollY);
+    const isLead = sized && pages.length > 0 && hold.leads(scrollY, layout());
     const lead = isLead ? spotOf(scrollY, pages.length, box) : null;
     // The reader moved: the target is done, and the place they moved to is
     // now the place at rest, so the next report from it is an echo.
     if (lead !== null) {
       target = null;
-      hold.hold(scrollY);
+      hold.hold(scrollY, layout());
     }
     reply({ type: "scroll", top: scrollY, left: scrollX, lead });
   });
