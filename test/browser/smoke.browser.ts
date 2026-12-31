@@ -66,6 +66,45 @@ function readme(word: string): string {
   ].join("\n");
 }
 
+/** A table of 200 rows, of which the 150th differs. */
+const table = (changed: string) =>
+  [
+    "name,amount",
+    ...Array.from({ length: 200 }, (_, i) =>
+      i === 150 ? changed : `item ${i},${i}`,
+    ),
+    "",
+  ].join("\n");
+
+/** A mind map near the most that is drawn: a second or so of work. */
+const mindmap = (tag: string) =>
+  [
+    "mindmap",
+    "  root((made up))",
+    ...Array.from(
+      { length: 196 },
+      (_, i) => `${"  ".repeat(2 + (i % 4))}node ${tag} ${i}`,
+    ),
+    "",
+  ].join("\n");
+
+/** A block diagram near the most that is drawn. */
+const blocks = (tag: string) =>
+  [
+    "block-beta",
+    "  columns 6",
+    ...Array.from({ length: 590 }, (_, i) => `  ${tag}${i}["made up ${i}"]`),
+    "",
+  ].join("\n");
+
+const HEAVY: Record<string, string> = {
+  "heavy-a.mmd": mindmap("a"),
+  "heavy-b.mmd": blocks("b"),
+  "heavy-c.mmd": mindmap("c"),
+  "heavy-d.mmd": blocks("d"),
+  "heavy-light.mmd": "flowchart LR\n  A --> B\n",
+};
+
 /** Everything here would leave a mark or ask `trap` if it ran or loaded. */
 function hostile(trap: string): Record<string, string> {
   const run = `console.log('bp-mark');alert('bp-mark');new Image().src='${trap}/ran'`;
@@ -165,7 +204,7 @@ async function repository(root: string, trap: string): Promise<void> {
   git("config", "user.email", ["tester", "example.com"].join("@"));
   await write({
     "README.md": readme("first"),
-    "data.csv": "name,amount\npear,1\n",
+    "data.csv": table("pear,1"),
     "picture.png": png(40, 40, 80),
     "app.ts": "export const greeting = 'old made-up sample';\n",
     "unchanged.txt": "Nothing happens here.\n",
@@ -174,10 +213,11 @@ async function repository(root: string, trap: string): Promise<void> {
   git("switch", "-q", "-c", "feature");
   await write({
     "README.md": readme("second"),
-    "data.csv": 'name,amount\nplum,"=1+2"\n',
+    "data.csv": table('plum,"=1+2"'),
     "picture.png": png(60, 60, 160),
     "app.ts": "export const greeting = 'new made-up sample';\n",
     ...hostile(trap),
+    ...HEAVY,
   });
   commit();
 }
@@ -260,7 +300,7 @@ const EXPECTED: ((text: string, url: string) => boolean)[] = [
 ];
 
 test("the page works in a real browser, and nothing reviewed runs or loads", {
-  timeout: 90_000,
+  timeout: 120_000,
 }, async (t) => {
   assert.ok(existsSync(binary), "build first: cargo build --release --locked");
   const chrome = await ensureBrowser();
@@ -398,6 +438,7 @@ async function scenario(
     "[...document.querySelectorAll('#rendered .sheet td')].some((td) => td.textContent === '=1+2')",
     "the table",
   );
+  await hiddenCode(browser);
 
   // A picture, old and new.
   await choose(browser, "picture.png");
@@ -419,6 +460,9 @@ async function scenario(
       && Math.abs(document.getElementById('rendered').scrollTop - 700) < 2`,
     "the same file, Rendered, at the same place",
   );
+
+  await rapidSwitching(browser);
+  await hiddenWhileDrawn(browser);
 
   // Hostile Markdown: draw all of it, then click what looks clickable.
   await choose(browser, "hostile.md");
@@ -488,6 +532,89 @@ async function scenario(
   await page.clickAt(70, 50);
   await page.clickAt(70, 130);
   await pause(500);
+}
+
+/**
+ * A rendered file while the window and the view change: the hidden code view is
+ * left alone (it would complain), and Code then lands on the change.
+ */
+async function hiddenCode({ page }: Browser) {
+  await page.look(650, "dark");
+  await page.waitFor(
+    "!document.getElementById('one-side').hidden",
+    "Old and New",
+  );
+  assert.ok(
+    await page.evaluate(
+      "Math.abs(document.getElementById('view').getBoundingClientRect().top - document.getElementById('side-new').getBoundingClientRect().top) < 2",
+    ),
+    "the view's select shares the row of Old and New",
+  );
+  await page.look(1400, "light");
+  await page.waitFor("document.getElementById('one-side').hidden");
+  await page.evaluate("document.getElementById('as-code').click()");
+  await page.waitFor("!document.getElementById('whole').hidden", "the code");
+  // All lines, so that the change is far down.
+  await page.evaluate("document.getElementById('whole').click()");
+  // In one go: nothing is drawn yet when the view changes.
+  await page.evaluate(`(() => {
+    document.getElementById('as-rendered').click();
+    const view = document.getElementById('view');
+    for (const value of ['unified', 'auto']) {
+      view.value = value;
+      view.dispatchEvent(new Event('change'));
+    }
+  })()`);
+  await page.waitFor(
+    "document.querySelector('#rendered .sheet')",
+    "the table again",
+  );
+  await page.evaluate("document.getElementById('as-code').click()");
+  await page.waitFor(
+    inPage(
+      `const code = document.getElementById('code');
+      return code.scrollTop > 1000 && deep('[data-line]', code).some((e) => e.textContent.includes('plum'));`,
+    ),
+    "the code, at its change",
+  );
+  await page.evaluate("document.getElementById('whole').click()");
+  await page.evaluate("document.getElementById('as-rendered').click()");
+  await page.waitFor("document.querySelector('#rendered .sheet')", "Rendered");
+}
+
+/** Removed frames do not keep the last diagram waiting for ever. */
+async function rapidSwitching(browser: Browser) {
+  const { page } = browser;
+  const names = Object.keys(HEAVY);
+  const [a, b, c, d, light] = names as [string, string, string, string, string];
+  for (const order of [
+    [a, b, c, d, light],
+    [b, a, d, c],
+  ]) {
+    for (const name of order) {
+      await choose(browser, name);
+      // Long enough that its drawing has started.
+      await pause(300);
+    }
+    // Drawn, or the source with a sentence; `PATIENCE` ends a longer wait.
+    await page.waitFor(diagramsSettled(1), "the last diagram of a rapid run");
+  }
+}
+
+/** A side hidden when its drawing arrives, and shown at once, is still drawn. */
+async function hiddenWhileDrawn(browser: Browser) {
+  const { page } = browser;
+  await choose(browser, "data.csv");
+  // Ahead of the page's own listener, which starts with the next drawing.
+  await page.evaluate(`addEventListener('message', () => {
+    const side = document.querySelector('#rendered .rendered-side');
+    side.hidden = true;
+    window.bpHidden = true;
+    setTimeout(() => { side.hidden = false; });
+  }, { once: true })`);
+  await choose(browser, "heavy-light.mmd");
+  await page.waitFor("window.bpHidden", "the reply");
+  await page.waitFor(diagramsSettled(1), "the diagram that was hidden");
 }
 
 /** Nothing ran, nothing was asked of anyone else, nothing complained. */

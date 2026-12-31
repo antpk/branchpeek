@@ -465,6 +465,20 @@ main.panel-hidden {
   .file-tools .group > span[aria-hidden] {
     display: none;
   }
+
+  /* So that Old and New and the view's select stay on one row: less room
+     between, and without the change buttons, which Rendered turns off. */
+  .file-tools {
+    column-gap: 0.25rem;
+  }
+
+  .file-tools .group.pair button {
+    padding: 0 0.4rem;
+  }
+
+  .file-tools .group:has(> #previous-change[aria-disabled="true"]) {
+    display: none;
+  }
 }
 
 button[aria-disabled="true"] {

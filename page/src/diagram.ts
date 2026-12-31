@@ -162,6 +162,10 @@ export function watchDiagrams(area: HTMLElement): () => void {
         // Hidden meanwhile, so measured wrongly: again when it is shown.
         frame.remove();
         job.pending = true;
+        // It may be shown again before the observer looks, which would then
+        // report no change. Observed anew, it reports either way.
+        observer.unobserve(job.holder);
+        observer.observe(job.holder);
       } else if (reply === "failed") fail(job, frame, FAILED);
       else {
         job.frame?.remove();

@@ -252,8 +252,9 @@ export function setUpPane(
   };
 
   const redraw = () => {
-    // The code is not there to be measured while a file is shown rendered.
-    if (rendered.sides().length > 0) {
+    // A hidden code view cannot be measured or scrolled: a file is shown
+    // rendered, or nothing is yet. It is drawn afresh when it is shown.
+    if (code.hidden) {
       drawSides();
       return;
     }
@@ -323,6 +324,11 @@ export function setUpPane(
     position.title =
       chosen.at < 0 ? count : `${chosen.at + 1} of ${count} files`;
     steps(chosen.previous, chosen.next);
+    // A narrow pane leaves the change buttons out of Rendered: see style.css.
+    const held = [buttons.previousChange, buttons.nextChange].find(
+      (button) => button === document.activeElement,
+    );
+    if (held && !held.getClientRects().length) asRendered.focus();
   };
 
   /** Shows the code's area or the Rendered one, keeping the focus. */
