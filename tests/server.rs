@@ -1210,6 +1210,53 @@ fn a_linked_worktree_is_named_after_its_repository() {
     assert!(list.contains(&entry), "{list}");
 }
 
+#[test]
+fn the_button_prints_the_values_of_the_action() {
+    let sandbox = Sandbox::new();
+    // The address of `url`, to compare the button's against.
+    let printed = sandbox.run(&["url"]).success();
+    let entrance = Address::parse(&printed);
+
+    let ran = sandbox.run(&["button"]);
+    assert!(ran.status.success(), "{}", ran.err);
+    // Port 0 picked a port of its own, so the command carries `--port`.
+    let expected = format!(
+        "Name:        Branchpeek\n\
+         Command:     \"{BINARY}\" --port {} --click\n\
+         Preview URL: {}\n\
+         Open preview automatically when this action runs: on\n\
+         Stop this action when the thread settles: off\n",
+        entrance.port,
+        printed.trim_end()
+    );
+    assert_eq!(ran.out, expected);
+    // The warning is on standard error only.
+    assert_eq!(
+        ran.err,
+        "branchpeek: the address is private, do not put it in a repository.\n"
+    );
+}
+
+#[test]
+fn the_printed_command_runs_through_a_shell_and_opens_its_folder() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("pressed");
+    let ran = sandbox.run(&["button"]);
+    assert!(ran.status.success(), "{}", ran.err);
+    let command = ran
+        .out
+        .lines()
+        .find_map(|line| line.strip_prefix("Command:     "))
+        .expect("the command line");
+
+    // A shell in a folder of its own runs what the button printed, and the
+    // click opens that folder.
+    let mut run = sandbox.command_of(Path::new("sh"));
+    run.current_dir(&folder).args(["-c", command]);
+    let address = Address::parse(&finish(run).success());
+    assert_eq!(address.facts(), facts_of(&folder));
+}
+
 /// The settle time of most E tests: longer than a real server's, so that a
 /// busy machine can answer "at once" well within it.
 const SETTLE: Duration = Duration::from_secs(3);
