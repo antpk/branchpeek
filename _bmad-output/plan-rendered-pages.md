@@ -3,7 +3,7 @@ title: 'Rendered view for HTML, PDF and notebooks'
 type: feature
 ticket: ''
 created: '2026-12-31'
-status: in-progress
+status: in-review
 baseline_revision: 'e9c8ee3'
 route: full
 route_source: auto
