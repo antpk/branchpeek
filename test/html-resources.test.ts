@@ -214,3 +214,43 @@ test("the limits on files, bytes and repeats leave the rest out", async () => {
   assert.equal(inserted.leftOut, true);
   assert.ok((inserted.have.styles[0]?.text.length ?? 0) < 5 * MAX_BYTES);
 });
+
+test("hostile CSS of 2 MiB takes no more than one pass", async () => {
+  const size = 2 * 1024 * 1024;
+  const full = (part: string, head = "", tail = "") =>
+    head + part.repeat(Math.ceil(size / part.length)) + tail;
+  const shapes = [
+    `@import ${"/**/".repeat(30)}x;`,
+    full("/**/", "@import ", "x;"),
+    full(" ", "@import", "x;"),
+    full("@import /**/ "),
+    full("@import /*"),
+    full("/* ", "@import 'a' "),
+    full("/*a", "@import 'a' "),
+    full("*", "/*"),
+    full("a", '"'),
+    full('\\"', "url('"),
+    full("url("),
+    full("url( "),
+    full("url(a)"),
+    full("url(#a)"),
+    full('url("'),
+    full(" ", "url(", "x y"),
+    full(" ", "url(x", "y"),
+    full("a", "url("),
+    full("\\a ", "url(", ")"),
+  ];
+  const { source, listed } = side({ a: "" });
+  for (const [i, css] of shapes.entries()) {
+    const started = performance.now();
+    cssReferences(css);
+    await resolveResources(
+      want({ styles: [{ id: 0, text: css }] }),
+      "a.html",
+      listed,
+      source,
+    );
+    const took = performance.now() - started;
+    assert.ok(took < 3000, `shape ${i} took ${Math.round(took)} ms`);
+  }
+});

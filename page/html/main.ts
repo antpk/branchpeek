@@ -7,6 +7,7 @@
 // form and of the window. So everything of the DOM that is used after the file
 // is in place is taken here, first.
 import {
+  createSteady,
   type Draw,
   type FromFrame,
   firstCandidate,
@@ -358,9 +359,11 @@ function show(asked: Wanted, have: Have): void {
   let last = height();
   reply({ type: "ok", height: last });
   if (draw.mode === "fit") {
+    const steady = createSteady();
     new Observer(() => {
       const next = height();
-      if (next === last) return;
+      if (next === last || !steady(performance.now(), window.innerWidth))
+        return;
       last = next;
       reply({ type: "ok", height: next });
     }).observe(root);

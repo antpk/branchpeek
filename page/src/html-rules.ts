@@ -150,6 +150,27 @@ export function readFromFrame(data: unknown): FromFrame | null {
   }
 }
 
+/** Changes of a "fit" frame's height within `LOOP_TIME` before it is kept. */
+const LOOP_CHANGES = 8;
+const LOOP_TIME = 2000;
+
+/**
+ * Whether a "fit" frame may say its new height. A file whose layout follows its
+ * own frame's height would have it resize for ever. A new width starts over.
+ */
+export function createSteady(): (now: number, width: number) => boolean {
+  let times: number[] = [];
+  let wide = 0;
+  return (now, width) => {
+    if (width !== wide) times = [];
+    wide = width;
+    times = times.filter((time) => now - time < LOOP_TIME);
+    if (times.length >= LOOP_CHANGES) return false;
+    times.push(now);
+    return true;
+  };
+}
+
 /** A key that the page may answer: one character, or Escape. */
 export function isPageKey(key: string): boolean {
   return key === "Escape" || [...key].length === 1;
@@ -204,5 +225,8 @@ export function isDroppedAttribute(
 /** The address of the first candidate of a `srcset`, or "". */
 export function firstCandidate(srcset: string): string {
   const [first = ""] = srcset.replace(/^[\s,]+/, "").split(/\s/);
-  return first.replace(/,+$/, "");
+  // Not `/,+$/`, which takes each comma of a long run to the end.
+  let end = first.length;
+  while (first[end - 1] === ",") end--;
+  return first.slice(0, end);
 }

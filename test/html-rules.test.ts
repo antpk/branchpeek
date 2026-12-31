@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  createSteady,
   firstCandidate,
   isDropped,
   isDroppedAttribute,
@@ -109,6 +110,21 @@ test("the first candidate of a srcset is taken", () => {
   assert.equal(firstCandidate(" a.png 1x, b.png 2x"), "a.png");
   assert.equal(firstCandidate("a.png, b.png 2x"), "a.png");
   assert.equal(firstCandidate(" , "), "");
+  // A long run of commas inside an address is one pass.
+  const long = `a${",".repeat(500_000)}b`;
+  const started = performance.now();
+  assert.equal(firstCandidate(long), long);
+  assert.ok(performance.now() - started < 1000);
+});
+
+test("a frame that keeps resizing itself is stopped, for a while", () => {
+  const steady = createSteady();
+  const said = Array.from({ length: 20 }, (_, i) => steady(i * 10, 500));
+  assert.equal(said.filter(Boolean).length, 8);
+  assert.equal(steady(1999, 500), false);
+  assert.equal(steady(2000, 500), true, "later");
+  for (let i = 0; i < 20; i++) steady(2000 + i, 500);
+  assert.equal(steady(2030, 600), true, "a new width");
 });
 
 test("the frame's policy allows its own script and no origin", () => {

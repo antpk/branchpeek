@@ -25,6 +25,42 @@ export const MARKDOWN_AS_TEXT =
 
 export type Size = { width: number; height: number };
 
+/**
+ * The pixels a GIF needs: its screen, or more where a frame reaches further.
+ * Null if its blocks cannot all be read.
+ */
+function gifSize(bytes: Uint8Array, view: DataView): Size | null {
+  let width = view.getUint16(6, true);
+  let height = view.getUint16(8, true);
+  /** The bytes of a colour table that these flags announce. */
+  const table = (flags: number) => (flags & 0x80 ? 6 << (flags & 7) : 0);
+  /** Past the data's sub-blocks, which end with an empty one. */
+  const past = (at: number) => {
+    let next = at;
+    for (let size = view.getUint8(next); size; size = view.getUint8(next)) {
+      next += size + 1;
+    }
+    return next + 1;
+  };
+  let at = 13 + table(view.getUint8(10));
+  while (at < bytes.length) {
+    const block = bytes[at];
+    if (block === 0x3b) break;
+    if (block === 0x21) at = past(at + 2);
+    else if (block === 0x2c) {
+      const left = view.getUint16(at + 1, true);
+      const top = view.getUint16(at + 3, true);
+      width = Math.max(width, left + view.getUint16(at + 5, true));
+      height = Math.max(height, top + view.getUint16(at + 7, true));
+      // Its descriptor, its own table and the code size come first.
+      at = past(at + 11 + table(view.getUint8(at + 9)));
+    } else return null;
+  }
+  // A table or a block that the file ends inside.
+  if (at > bytes.length) return null;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
 /** The pixels a picture says it has, from its first bytes, or null. */
 export function pictureSize(bytes: Uint8Array, type: PictureType): Size | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
@@ -34,14 +70,13 @@ export function pictureSize(bytes: Uint8Array, type: PictureType): Size | null {
     [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
   try {
     if (type === "image/png") {
-      return mark(1, "PNG")
+      // The header comes first; an animation's frames lie within its size.
+      return mark(1, "PNG") && mark(12, "IHDR")
         ? made(view.getUint32(16), view.getUint32(20))
         : null;
     }
     if (type === "image/gif") {
-      return mark(0, "GIF8")
-        ? made(view.getUint16(6, true), view.getUint16(8, true))
-        : null;
+      return mark(0, "GIF8") ? gifSize(bytes, view) : null;
     }
     if (type === "image/webp") {
       if (!mark(0, "RIFF") || !mark(8, "WEBP")) return null;
@@ -66,6 +101,12 @@ export function pictureSize(bytes: Uint8Array, type: PictureType): Size | null {
       const code = view.getUint8(at + 1);
       if (code === 0xff) {
         at++;
+      } else if (code === 0x01 || (code >= 0xd0 && code <= 0xd8)) {
+        // A marker alone, with no length after it.
+        at += 2;
+      } else if (code === 0xd9 || code === 0xda) {
+        // The end, or the picture's data, with no frame before it.
+        return null;
       } else if (
         code >= 0xc0 &&
         code <= 0xcf &&
@@ -74,7 +115,12 @@ export function pictureSize(bytes: Uint8Array, type: PictureType): Size | null {
         code !== 0xcc
       ) {
         return made(view.getUint16(at + 7), view.getUint16(at + 5));
-      } else at += 2 + view.getUint16(at + 2);
+      } else {
+        const length = view.getUint16(at + 2);
+        // It counts itself.
+        if (length < 2) return null;
+        at += 2 + length;
+      }
     }
     return null;
   } catch {

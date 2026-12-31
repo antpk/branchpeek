@@ -312,6 +312,15 @@ function pictureNotebook(): string {
   ]);
 }
 
+/** Outputs whose layout follows their own frame: the first without end. */
+function loopNotebook(): string {
+  const html = [
+    "<style>#a{height:600px}@media (min-height:300px){#a{height:100px}}</style><div id=a></div>",
+    `<p>${"made up ".repeat(200)}</p>`,
+  ];
+  return notebook([cell(html.map((text) => shown({ "text/html": text })))]);
+}
+
 const words = (side: Side) =>
   notebook([
     { cell_type: "markdown", metadata: {}, source: `The ${side} words` },
@@ -336,6 +345,7 @@ function sample(trap: string, own: Own, fonts: Record<Side, Buffer>): Sample {
       "changed.ipynb": words("new"),
       "changed.pdf": pages(2, PAGE.width, PAGE.height),
       "pictures.ipynb": pictureNotebook(),
+      "loop.ipynb": loopNotebook(),
       "locked.pdf": lockedPdf(),
       "clobber.html": clobber(),
       "hostile.ipynb": hostileNotebook(trap, own),
@@ -504,6 +514,7 @@ async function htmlFiles(run: Run) {
     assert.equal(display, "block", "an ignored file is not read");
     assert.deepEqual(fonts, ["loaded"], "the project's font");
     widths.push(width);
+    await edged(run);
     assert.deepEqual(await frame.evaluate(LEFT_IN), []);
   }
   assert.notEqual(widths[0], widths[1], "each side has its own font");
@@ -582,6 +593,51 @@ async function htmlFiles(run: Run) {
   await pause(500);
 }
 
+/** Each frame that draws a file has an edge, so that it is not the page. */
+async function edged({ browser: { page } }: Run) {
+  const widths: string[] = await page.evaluate(
+    "[...document.querySelectorAll('#rendered iframe')].map((f) => getComputedStyle(f).borderTopWidth)",
+  );
+  assert.ok(widths.length > 0);
+  assert.deepEqual(
+    widths.filter((width) => width !== "1px"),
+    [],
+  );
+}
+
+const HEIGHTS =
+  "[...document.querySelectorAll('#rendered .nb-frame iframe')].map((f) => f.style.height)";
+
+/** A frame that would resize for ever is kept; another still follows its width. */
+async function resizing(run: Run) {
+  const { page } = run.browser;
+  await choose(run.browser, "loop.ipynb");
+  await page.waitFor(
+    `${HEIGHTS}.length === 2 && ${HEIGHTS}.every((height) => height)`,
+    "both outputs",
+  );
+  await edged(run);
+  await page.evaluate(`(() => {
+    window.bpChanges = 0;
+    const first = document.querySelector('#rendered .nb-frame iframe');
+    new MutationObserver(() => { window.bpChanges++; })
+      .observe(first, { attributes: true, attributeFilter: ['style'] });
+  })()`);
+  await pause(600);
+  const changes = await page.evaluate("window.bpChanges");
+  assert.ok(changes <= 8, `${changes} changes of height`);
+  await pause(300);
+  assert.equal(await page.evaluate("window.bpChanges"), changes, "it stopped");
+
+  const wide = (await page.evaluate(HEIGHTS))[1];
+  await page.look(700, "light");
+  await page.waitFor(
+    `${HEIGHTS}[1] !== ${JSON.stringify(wide)}`,
+    "a new height for a new width",
+  );
+  await page.look(1400, "light");
+}
+
 async function notebooks(run: Run) {
   const { page } = run.browser;
   await choose(run.browser, "hostile.ipynb");
@@ -635,6 +691,8 @@ async function notebooks(run: Run) {
     `[...document.querySelectorAll('#rendered .notebook')].map((n) => n.textContent.trim()).join('|') === 'The old words|The new words'`,
     "each side's own notebook",
   );
+
+  await resizing(run);
 
   await choose(run.browser, "pictures.ipynb");
   await page.waitFor(
@@ -705,6 +763,7 @@ async function pdfs(run: Run) {
     0,
     "a page is a canvas and nothing more",
   );
+  await edged(run);
   await frame.evaluate("window.bpSame = true");
   const here = await page.evaluate(HERE);
   for (const [i, bottom] of SPOTS.entries()) {

@@ -34,8 +34,9 @@ const TOKEN =
 // What follows `url(`. Nothing in it can match the same text in two ways.
 const ARGUMENT =
   /\s*(?:(?:"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'|((?:\\[\s\S]|[^"'()\\\s])+))\s*)?\)/y;
+// Its comment cannot run past its own end, or many would take for ever.
 const IMPORTED =
-  /(?:\s|\/\*[\s\S]*?\*\/)*(?:"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'|(url\())/iy;
+  /(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(?:"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'|(url\())/iy;
 
 function unescapeCss(text: string): string {
   return text.replace(
@@ -63,7 +64,10 @@ export function cssReferences(css: string): Reference[] {
   const finish = (end: number, to: number) => {
     if (!open) return;
     const { start, href, from } = open;
-    const condition = css.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, " ");
+    const condition = css
+      .slice(from, to)
+      // To the end, or each that never closes is searched to the end.
+      .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ");
     found.push({ start, end, href, condition: condition.trim() });
     open = null;
   };

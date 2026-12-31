@@ -956,10 +956,12 @@ button[aria-disabled="true"] {
   min-height: 6rem;
 }
 
+/* Edged, so that an output cannot pass for the page. Outside the height, which
+   is that of what the frame holds. */
 .nb-frame iframe {
   display: block;
-  width: 100%;
-  border: 0;
+  width: calc(100% - 2px);
+  border: 1px solid var(--muted);
 }
 
 .nb-link a {
