@@ -846,6 +846,24 @@ fn a_link_into_the_entrance_from_elsewhere_is_followed() {
 }
 
 #[test]
+fn the_pages_worker_gets_its_script() {
+    let sandbox = Sandbox::new();
+    let port = sandbox.open(&sandbox.folder("worker")).port;
+    let asked = |site: &str| {
+        let request = format!(
+            "GET /lex-worker.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Origin: http://127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
+             Sec-Fetch-Mode: same-origin\r\nSec-Fetch-Dest: worker\r\n\r\n"
+        );
+        send(port, request.as_bytes()).expect("a response")
+    };
+    let script = asked("same-origin");
+    assert_eq!(script.status, 200);
+    assert!(script.head.contains("text/javascript"), "{}", script.head);
+    assert_eq!(asked("cross-site").status, 403);
+}
+
+#[test]
 fn web_connections_over_the_cap_are_closed_at_once() {
     let sandbox = Sandbox::new();
     let folder = sandbox.folder("busy");

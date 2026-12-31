@@ -6,6 +6,8 @@ pub const INDEX_HTML: &str = include_str!("../page/dist/index.html");
 pub const MAIN_JS: &str = include_str!("../page/dist/main.js");
 /// The script of the page at the entrance.
 pub const OPEN_JS: &str = include_str!("../page/dist/open.js");
+/// The worker that reads Markdown for [`MAIN_JS`].
+pub const LEX_WORKER_JS: &str = include_str!("../page/dist/lex-worker.js");
 /// The style sheet that [`INDEX_HTML`] and the server's own pages load.
 pub const STYLE_CSS: &str = include_str!("../page/dist/style.css");
 /// The page of the frame that draws a Mermaid diagram, its script inside,

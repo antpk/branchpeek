@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { TOO_MUCH } from "../../page/src/markdown-rules.ts";
 import { ensureBrowser } from "../../scripts/browser.ts";
 import { type Browser, startBrowser } from "./devtools.ts";
 
@@ -124,6 +125,8 @@ function limits(): Record<string, string> {
       ...Array.from({ length: 1005 }, (_, i) => `item ${i},${i}`),
       "",
     ].join("\n"),
+    // Within every size limit, and half a minute of the lexer's work.
+    "limit-slow.md": `${"*a ".repeat(87_000)}${"b* ".repeat(87_000)}`,
     "limit-complex.svg": `<svg xmlns="http://www.w3.org/2000/svg"><g id="a0"><rect/></g>${uses.join("")}<use href="#a9"/></svg>\n`,
   };
 }
@@ -500,6 +503,7 @@ async function scenario(
   );
 
   await limited(browser);
+  await slowToLex(browser);
   await rapidSwitching(browser);
   await hiddenWhileDrawn(browser);
 
@@ -678,6 +682,39 @@ async function limited(browser: Browser) {
     "document.querySelector('#rendered').textContent.includes('This drawing is too complex to show.')",
     "why the drawing is not shown",
   );
+}
+
+/** A document the lexer chokes on: the page says so and goes on answering. */
+async function slowToLex(browser: Browser) {
+  const { page } = browser;
+  const note = `document.querySelector('#rendered .rendered-note')?.textContent === ${JSON.stringify(TOO_MUCH)}`;
+  // The longest the page's thread was not there to answer.
+  await page.evaluate(`(() => {
+    let last = performance.now();
+    window.bpGap = 0;
+    window.bpClock = setInterval(() => {
+      const now = performance.now();
+      window.bpGap = Math.max(window.bpGap, now - last);
+      last = now;
+    }, 20);
+  })()`);
+  await choose(browser, "limit-slow.md");
+  await page.waitFor(note, "why the document is not shown");
+  const gap = await page.evaluate(
+    "(clearInterval(window.bpClock), window.bpGap)",
+  );
+  assert.ok(gap < 1000, `the page stood still for ${gap} ms`);
+  // Left while it is being lexed: the next document does not wait for it.
+  await choose(browser, "data.csv");
+  await choose(browser, "limit-slow.md");
+  await pause(300);
+  const left = Date.now();
+  await choose(browser, "README.md");
+  await page.waitFor(
+    "document.querySelector('#rendered .markdown h1, #rendered .markdown p')",
+    "the next document",
+  );
+  assert.ok(Date.now() - left < 2000, "the lexer was stopped");
 }
 
 /** Removed frames do not keep the last diagram waiting for ever. */

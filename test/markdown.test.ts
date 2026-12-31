@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Lexer } from "marked";
 import {
   classify,
   createSlugger,
@@ -12,6 +11,7 @@ import {
   sideFiles,
   slug,
   tooMuch,
+  trimBreaks,
 } from "../page/src/markdown-rules.ts";
 import type { Entry } from "../page/src/model.ts";
 import { renderKind } from "../page/src/rendered.ts";
@@ -172,18 +172,11 @@ test("a document that could freeze the page is not lexed", () => {
   );
 });
 
-test("what passes the check lexes quickly or is refused", () => {
-  const fill = (part: string) =>
-    part.repeat(Math.ceil(MAX_CHARS / part.length)).slice(0, MAX_CHARS);
-  for (const part of ["[", "![a](", "*a ", "- a\n", "> a\n", "<a ", "a*"]) {
-    const source = fill(part);
-    assert.equal(tooMuch(source), false, part);
-    const started = performance.now();
-    try {
-      new Lexer({ gfm: true }).lex(source);
-    } catch (error) {
-      assert.ok(error instanceof RangeError, part);
-    }
-    assert.ok(performance.now() - started < 5000, part);
-  }
+test("the line breaks around raw HTML go, in no time", () => {
+  assert.equal(trimBreaks("\n\na\n\nb\n\n"), "\na\n\nb");
+  assert.equal(trimBreaks("\n"), "");
+  const long = `<pre>${"\n".repeat(MAX_CHARS)}</pre>`;
+  const started = performance.now();
+  assert.equal(trimBreaks(long), long);
+  assert.ok(performance.now() - started < 1000);
 });

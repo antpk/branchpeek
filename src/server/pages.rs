@@ -15,6 +15,8 @@ pub enum Route<'a> {
     Style,
     Licences,
     OpenScript,
+    /// The script of the page's worker.
+    Worker,
     /// The frame that draws a diagram. It holds no secret.
     Diagram,
     /// The entrance: the page that says it is opening, then what its script
@@ -59,6 +61,7 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         "/style.css" => Some(Route::Style),
         "/licenses.txt" => Some(Route::Licences),
         "/open.js" => Some(Route::OpenScript),
+        "/lex-worker.js" => Some(Route::Worker),
         "/diagram" => Some(Route::Diagram),
         _ => None,
     };
@@ -268,6 +271,7 @@ mod tests {
         assert_eq!(route("/style.css", key), (Route::Style, false));
         assert_eq!(route("/licenses.txt", key), (Route::Licences, false));
         assert_eq!(route("/open.js", key), (Route::OpenScript, false));
+        assert_eq!(route("/lex-worker.js", key), (Route::Worker, false));
         assert_eq!(route("/diagram", key), (Route::Diagram, false));
         for (rest, expected) in [
             ("/", Route::List),

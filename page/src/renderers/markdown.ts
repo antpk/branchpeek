@@ -1,13 +1,14 @@
-// One side of a Markdown file. Only the lexer of `marked` is used: the page's
-// elements are made here, and everything from the file reaches them as text.
+// One side of a Markdown file. Only the lexer of `marked` is used, in a worker
+// (`lex-worker.ts`): the page's elements are made here, and everything from the file reaches them as text.
 // The one address that becomes an `href` is an http, https or mailto one.
 
 import { getSharedHighlighter } from "@pierre/diffs";
-import { Lexer, type Token, type Tokens } from "marked";
+import type { Token, Tokens } from "marked";
 import { failureOf } from "../api.ts";
 import { diagramBlock } from "../diagram.ts";
 import { MAX_DIAGRAMS, TOO_MANY } from "../diagram-rules.ts";
 import { LANGUAGES, type Language, languageFor } from "../highlight.ts";
+import { createLexer, LEX_TIME } from "../lex.ts";
 import { loadPicture } from "../loader.ts";
 import {
   classify,
@@ -21,6 +22,7 @@ import {
   sideFiles,
   TOO_MUCH,
   tooMuch,
+  trimBreaks,
 } from "../markdown-rules.ts";
 import type { Chosen } from "../pane.ts";
 import {
@@ -32,6 +34,11 @@ import {
 } from "../rendered.ts";
 import type { Renderer } from "../rendered-view.ts";
 import { THEMES } from "../setup.ts";
+
+const lex = createLexer(
+  () => new Worker("/lex-worker.js", { type: "module" }),
+  LEX_TIME,
+);
 
 /** Colouring runs on the page's thread: these are for one whole side. */
 const COLOUR_LINES = 10_000;
@@ -107,7 +114,7 @@ function rawHtml(page: Page, parent: Node, html: string, block: boolean): void {
   const into = block ? make(page, "div", parent, "md-html") : parent;
   pieces.forEach((piece, i) => {
     if (i > 0) make(page, "br", into);
-    const shown = block ? piece.replace(/^\n|\n+$/g, "") : piece;
+    const shown = block ? trimBreaks(piece) : piece;
     if (shown) text(into, shown);
   });
 }
@@ -479,6 +486,7 @@ export const drawMarkdown: Renderer = async ({
   side,
   chosen,
   versions,
+  signal,
   open,
 }) => {
   const found = textSide(versions[side], "a document");
@@ -487,12 +495,8 @@ export const drawMarkdown: Renderer = async ({
   }
   const source = found.text.replace(/^\uFEFF/, "");
   if (tooMuch(source)) return paragraph("rendered-note", TOO_MUCH);
-  let tokens: Token[];
-  try {
-    tokens = new Lexer({ gfm: true }).lex(source);
-  } catch {
-    return paragraph("rendered-note", TOO_MUCH);
-  }
+  const tokens = await lex(source, signal);
+  if (!tokens) return paragraph("rendered-note", TOO_MUCH);
   const page: Page = {
     side,
     from: sidePath(chosen.entry, side),

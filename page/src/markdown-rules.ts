@@ -4,7 +4,7 @@
 
 import type { Entry } from "./model.ts";
 
-/** A longer document is only shown as code: lexing runs on the page's thread. */
+/** A longer document is only shown as code: it bounds what is drawn. */
 export const MAX_CHARS = 512 * 1024;
 /** A table's rows are padded to the header's width, so cells multiply. */
 export const MAX_CELLS = 200_000;
@@ -17,9 +17,12 @@ export const MAX_ELEMENTS = 50_000;
 export const MAX_PICTURES = 200;
 
 export const TOO_MUCH =
-  "Too long or too deeply nested to show rendered. Code shows all of it.";
+  "Too long or too complex to show rendered. Code shows all of it.";
 
-/** Whether lexing this could freeze the page or use up its memory. */
+/**
+ * Whether this is too much to lex and draw. What it lets through and is still
+ * slow to lex, `lex.ts` stops.
+ */
 export function tooMuch(text: string): boolean {
   if (text.length > MAX_CHARS) return true;
   const lines = text.split(/\r\n?|\n/);
@@ -135,6 +138,16 @@ export function dropComments(html: string): string {
     kept += html.slice(at, open);
     at = close + 3;
   }
+}
+
+/**
+ * Without its first line break and those at its end. A loop: the pattern `\n+$`
+ * takes quadratic time on many line breaks that are not at the end.
+ */
+export function trimBreaks(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "\n") end--;
+  return text.slice(text.startsWith("\n") ? 1 : 0, end);
 }
 
 /** Raw HTML as it is shown: its text in pieces, with a line break between. */

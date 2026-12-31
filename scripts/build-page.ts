@@ -90,8 +90,13 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 const result = await build({
   absWorkingDir: root,
-  // Two separate files: the entrance's script needs none of the page's.
-  entryPoints: ["page/src/main.ts", "page/src/open.ts"],
+  // Separate files: the entrance's script needs none of the page's, and the
+  // lexer's worker is loaded by its own address.
+  entryPoints: [
+    "page/src/main.ts",
+    "page/src/open.ts",
+    "page/src/lex-worker.ts",
+  ],
   outdir: "page/dist",
   bundle: true,
   format: "esm",
@@ -111,6 +116,16 @@ if (
   Object.keys(opener.inputs).some((path) => !path.startsWith("page/src/"))
 ) {
   throw new Error("open.js must hold only our own code");
+}
+// The lexer is large and runs only in its worker.
+const main = result.metafile.outputs["page/dist/main.js"];
+if (
+  !main ||
+  Object.keys(main.inputs).some((path) =>
+    path.startsWith("node_modules/marked/"),
+  )
+) {
+  throw new Error("main.js must not hold marked");
 }
 // The Mermaid frame's script: one file, which goes inside its HTML.
 const diagram = await build({

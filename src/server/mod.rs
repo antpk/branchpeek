@@ -271,6 +271,10 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             "text/javascript; charset=utf-8",
             crate::OPEN_JS,
         )),
+        Route::Worker => Some(Response::content(
+            "text/javascript; charset=utf-8",
+            crate::LEX_WORKER_JS,
+        )),
         Route::Diagram => Some(Response::frame(
             HTML,
             crate::DIAGRAM_HTML_GZ,
