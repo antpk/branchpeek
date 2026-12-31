@@ -7,13 +7,16 @@ import { byteSize, shortCommit } from "./view.ts";
 
 export type Side = "old" | "new";
 /** Each kind has one renderer module in renderers/. */
-export type Kind = "picture" | "table" | "markdown" | "diagram";
+export type Kind =
+  "picture" | "table" | "markdown" | "diagram" | "html" | "pdf";
 
 const KINDS: [Kind, RegExp][] = [
   ["picture", PICTURE_NAME],
   ["table", /\.[ct]sv$/i],
   ["markdown", /\.(md|markdown)$/i],
   ["diagram", /\.(mmd|mermaid)$/i],
+  ["html", /\.html?$/i],
+  ["pdf", /\.pdf$/i],
 ];
 
 /** How a file of this name is rendered, or null: then it is only code. */
@@ -51,6 +54,9 @@ export function sameText(a: Versions, b: Versions): boolean {
     Object.entries(one).join("\0") === Object.entries(other).join("\0");
   return same(a.old, b.old) && same(a.new, b.new);
 }
+
+export const SCRIPTS_OFF =
+  "Scripts are off and nothing is loaded from the internet, so a page that is built by scripts can look empty.";
 
 export const BROKEN_PICTURE =
   "This cannot be shown as a picture: the file does not hold one, or it is broken.";

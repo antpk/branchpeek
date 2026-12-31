@@ -15,6 +15,7 @@ import {
   createSlugger,
   decodeEntities,
   htmlPieces,
+  linkedFile,
   MAX_DEPTH,
   MAX_ELEMENTS,
   MAX_PICTURES,
@@ -173,24 +174,14 @@ function link(
   } else {
     const { path } = target;
     control(made, "md-file", () => {
-      const number = fileNumber(page, path);
+      const { files } = page.chosen;
+      const listed = sideFiles(files, page.side);
+      const number = linkedFile(files, listed, path);
       if (number !== null) page.open(number);
     });
     page.links.push({ link: made, path, title });
   }
   inline(page, made, token.tokens, depth);
-}
-
-/** The listed file a link leads to: of this side, or one deleted since. */
-function fileNumber(
-  page: Page,
-  path: string,
-  listed = sideFiles(page.chosen.files, page.side),
-): number | null {
-  const found = listed.get(path);
-  if (found !== undefined) return found;
-  const other = page.chosen.files.findIndex((entry) => entry.path === path);
-  return other < 0 ? null : other;
 }
 
 /** Says which links lead to a listed file, as the list is now. */

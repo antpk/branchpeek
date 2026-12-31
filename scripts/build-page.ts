@@ -9,6 +9,7 @@ import { LANGUAGES } from "../page/src/highlight.ts";
 import { diagramDocument } from "./diagram.ts";
 import { type Frame, htmlDocument } from "./frame.ts";
 import { notices } from "./notices.ts";
+import { pdfDocument } from "./pdf.ts";
 
 const root = join(import.meta.dirname, "..");
 const page = join(root, "page");
@@ -158,7 +159,24 @@ const html = await build({
   metafile: true,
   logLevel: "warning",
 });
-const outputs = [result, diagram, html].flatMap((built) =>
+// The PDF frame's script, with pdf.js and its decoders inside.
+const pdf = await build({
+  absWorkingDir: root,
+  entryPoints: ["page/pdf/main.ts"],
+  outfile: "page/dist/pdf.js",
+  write: false,
+  bundle: true,
+  format: "iife",
+  target: "es2022",
+  minify: true,
+  legalComments: "none",
+  loader: { ".wasm": "binary" },
+  // pdf.js uses it only to find files that the frame never asks it to.
+  define: { "import.meta.url": '""' },
+  metafile: true,
+  logLevel: "warning",
+});
+const outputs = [result, diagram, html, pdf].flatMap((built) =>
   Object.values(built.metafile.outputs),
 );
 // Whole files: nothing may be left for the page to fetch from elsewhere.
@@ -198,6 +216,7 @@ function writeFrame(
 }
 writeFrame("diagram", diagram.outputFiles, diagramDocument);
 writeFrame("html", html.outputFiles, htmlDocument);
+writeFrame("pdf", pdf.outputFiles, pdfDocument);
 writeFileSync(join(dist, "notices.txt"), await notices(root, inputs));
 copyFileSync(join(page, "index.html"), join(dist, "index.html"));
 copyFileSync(join(page, "src/style.css"), join(dist, "style.css"));

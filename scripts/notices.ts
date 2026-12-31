@@ -48,6 +48,35 @@ Copyright (c) 2016 Wilson Page
 ${MIT}`,
 };
 
+// Licence files that a package keeps below its top folder, for what of it is in
+// the bundle: pdf.js's decoders.
+const ALSO: Record<string, string[]> = {
+  "pdfjs-dist": [
+    "wasm/LICENSE_JBIG2",
+    "wasm/LICENSE_PDFJS_JBIG2",
+    "wasm/LICENSE_OPENJPEG",
+    "wasm/LICENSE_PDFJS_OPENJPEG",
+  ],
+};
+
+// core-js is not installed: pdf.js's legacy build has it inside, and names its
+// version and copyright there.
+function coreJsNotice(root: string): string {
+  const built = readFileSync(
+    join(root, "node_modules/pdfjs-dist/legacy/build/pdf.mjs"),
+    "utf8",
+  );
+  const version = /version: '([\d.]+)',\s*mode:/.exec(built)?.[1];
+  const copyright = /copyright: '© ([^']*?) All rights reserved/.exec(
+    built,
+  )?.[1];
+  if (!version || !copyright) throw new Error("core-js in pdf.js is not named");
+  return section(`core-js ${version} (MIT), inside pdfjs-dist`, [
+    `Copyright (c) ${copyright}`,
+    MIT,
+  ]);
+}
+
 const TEXTMATE = `The bundle's README.mdown says:
 
 Permission to copy, use, modify, sell and distribute this
@@ -111,6 +140,9 @@ export function packageNotice(folder: string): string {
     throw new Error(
       `the licence of the package ${name} is not allowed: ${license ?? "not MIT"}`,
     );
+  }
+  for (const file of ALSO[name] ?? []) {
+    texts.push(`${file}:\n\n${readFileSync(join(folder, file), "utf8")}`);
   }
   return section(`${name} ${version} (${license ?? "see below"})`, texts);
 }
@@ -227,6 +259,9 @@ export async function notices(root: string, inputs: string[]): Promise<string> {
   return [
     section("Branchpeek", [own]),
     ...folders.map(packageNotice),
+    ...(inputs.some((input) => input.includes("node_modules/pdfjs-dist/"))
+      ? [coreJsNotice(root)]
+      : []),
     grammarNotices(grammars, collected),
     ...crateNotices(root),
     standardLibraryNotice(root),

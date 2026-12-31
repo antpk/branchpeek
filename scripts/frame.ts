@@ -14,6 +14,8 @@ export function frameDocument(
   script: string,
   head: string,
   sources: string,
+  /** What else `script-src` allows. */
+  scripts = "",
 ): Frame {
   // Either could end the script element, or hide its end, inside a string or a
   // regular expression. Both escapes mean the same character there.
@@ -32,7 +34,8 @@ export function frameDocument(
       `<!doctype html>\n<html lang="en"><head><meta charset="utf-8">` +
       `${head}</head><body><script>${safe}</script></body></html>\n`,
     policy:
-      `default-src 'none'; script-src 'sha256-${hash}'; ${sources}; ` +
+      `default-src 'none'; script-src 'sha256-${hash}'` +
+      `${scripts && ` ${scripts}`}; ${sources}; ` +
       "base-uri 'none'; form-action 'none'; frame-ancestors 'self'; " +
       "sandbox allow-scripts",
   };

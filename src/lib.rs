@@ -20,6 +20,10 @@ pub const DIAGRAM_CSP: &str = include_str!("../page/dist/diagram.csp");
 pub const HTML_FRAME_GZ: &[u8] = include_bytes!("../page/dist/html.html.gz");
 /// The content security policy of [`HTML_FRAME_GZ`], which names its script.
 pub const HTML_FRAME_CSP: &str = include_str!("../page/dist/html.csp");
+/// The page of the frame that draws a PDF, pdf.js inside, compressed with gzip.
+pub const PDF_FRAME_GZ: &[u8] = include_bytes!("../page/dist/pdf.html.gz");
+/// The content security policy of [`PDF_FRAME_GZ`], which names its script.
+pub const PDF_FRAME_CSP: &str = include_str!("../page/dist/pdf.csp");
 /// The licence notices of the program and of what is inside it.
 pub const NOTICES: &str = include_str!("../page/dist/notices.txt");
 

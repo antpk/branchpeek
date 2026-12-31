@@ -824,6 +824,57 @@ button[aria-disabled="true"] {
   pointer-events: none;
 }
 
+/* The frame fills its side and scrolls by itself, so nothing here does. */
+.html-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The edge: a page cannot pass for Branchpeek's own controls. */
+.sheet.html-sheet iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--muted);
+}
+
+/* An address that a page links to, in full, over the page. */
+.html-bar {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  max-height: 30%;
+  overflow: auto;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.html-bar:empty {
+  display: none;
+}
+
+.html-bar a {
+  color: var(--accent);
+}
+
+/* A PDF's frame fills its side, and scrolls there. */
+.sheet.pdf {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet.pdf iframe {
+  flex: 1;
+  min-height: 0;
+  margin: 0 0.25rem 0.25rem;
+  border: 1px solid var(--line);
+}
+
 /* The same gutter for all, so that the headings stand over the columns. */
 #code,
 #rendered,

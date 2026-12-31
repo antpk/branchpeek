@@ -245,7 +245,10 @@ fn page(shared: &Shared, mut stream: TcpStream) {
         Err(ReadError::Bad) => Response::empty(Status::BadRequest),
         Err(ReadError::Closed) => return,
     };
-    if http::write_response(&mut stream, &response, WEB_TIME).is_ok() {
+    let written = http::write_response(&mut stream, &response, WEB_TIME);
+    // Not kept while the connection closes.
+    drop(response);
+    if written.is_ok() {
         http::close(stream, WEB_TIME);
     }
 }
@@ -283,6 +286,11 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             HTML,
             crate::HTML_FRAME_GZ,
             crate::HTML_FRAME_CSP,
+        )),
+        Route::Pdf => Some(Response::frame(
+            HTML,
+            crate::PDF_FRAME_GZ,
+            crate::PDF_FRAME_CSP,
         )),
         Route::Opening => Some(Response::content(HTML, pages::opening())),
         Route::List => {
