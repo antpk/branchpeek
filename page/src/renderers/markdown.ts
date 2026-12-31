@@ -263,6 +263,8 @@ function pictureElement(
   if (picture?.pick) {
     for (const one of picture.pick.pending) {
       one.alt = attrs.alt ?? "";
+      one.title = attrs.title ?? "";
+      if (align !== undefined) one.holder.classList.add(`md-${align}`);
       one.width = attrs.width;
       one.height = attrs.height;
     }
@@ -303,7 +305,8 @@ function drawHtml(
   if (
     !pieces.some((piece) => piece.kind === "open" || piece.kind === "close")
   ) {
-    rawHtml(page, parent, html, block);
+    // Inside an element that is still open, it stays inside it.
+    rawHtml(page, into(scope, parent), html, block);
     return;
   }
   // Literal pieces that follow each other share one holder; one that comes

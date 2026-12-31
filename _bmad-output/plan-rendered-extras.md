@@ -3,14 +3,14 @@ title: 'Part 6b: safe HTML in Markdown, and framed sides scroll together'
 type: feature
 ticket: ''
 created: '2026-12-31'
-status: in-progress
+status: in-review
 baseline_revision: 'a2ea1932fc8f59324b6431f6ff536eabfef1b129'
 route: full
 route_source: auto
 risk: medium
-review: none
+review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap']
 review_loop_iteration: 0
 followup_review_recommended: false
 context: ['AGENTS.md', 'docs/plan.md']

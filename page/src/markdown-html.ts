@@ -113,7 +113,7 @@ const opened: Kept = (value) => (value === "" ? "" : null);
 
 /** The attributes each element may hold, by name. Every other goes. */
 const ATTRS: Record<string, Record<string, Kept>> = {
-  a: { href: keep },
+  a: { href: keep, title: keep },
   details: { open: opened },
   img: {
     align,
@@ -283,9 +283,11 @@ function closeOf(src: string, name: string, from: number): number {
   for (;;) {
     const lt = src.indexOf("<", at);
     if (lt < 0) return -1;
-    let i = lt + 1;
-    if (src[i] === "/") i++;
-    let end = i;
+    if (src[lt + 1] !== "/") {
+      at = lt + 1;
+      continue;
+    }
+    let end = lt + 2;
     let matched = 0;
     while (
       matched < name.length &&

@@ -145,10 +145,12 @@ listen(window, "message", (event: MessageEvent) => {
   if (event.source !== host) return;
   const follow = readFollow(event.data);
   if (follow) {
-    // Only a "page" frame links; a "fit" frame is as high as it is. Before
-    // the draw there is no range yet, and the target waits for the draw.
+    // Only a drawn "page" frame links; a "fit" frame is as high as it is.
     if (drawn && current?.draw.mode === "page") {
       target = follow.share;
+      // A new follow overrides what this side has not reported yet. Without a
+      // held place, `apply` would take where the view is for the reader's move.
+      hold.hold(scrollY, layout());
       apply();
     }
     return;
@@ -398,7 +400,7 @@ function show(asked: Wanted, have: Have): void {
 
 /** Scrolls to the target, once the document is there and the frame has a size. */
 function apply(): void {
-  if (target === null) return;
+  if (target === null || innerWidth === 0 || innerHeight === 0) return;
   const span = max();
   if (span <= 0) return;
   // The reader moved the view away from the place the page last put it: the
@@ -416,8 +418,7 @@ function apply(): void {
 function restore({ scroll: { top, left } }: Draw): void {
   scrollTo({ top, left, behavior: "instant" });
   hold.hold(scrollY, layout());
-  // A follow that came before the draw is taken now.
-  if (target !== null) apply();
+  const across = scrollX;
   const images = Array.from(all(own, "img")) as HTMLImageElement[];
   const decode = method<Element, [], Promise<void>>(
     HTMLImageElement.prototype,
@@ -425,7 +426,7 @@ function restore({ scroll: { top, left } }: Draw): void {
   );
   void Promise.allSettled(images.map((image) => decode(image))).then(() => {
     // Not after the reader has moved.
-    if (hold.leads(scrollY, layout())) return;
+    if (scrollX !== across || hold.leads(scrollY, layout())) return;
     // The pictures have their size now, so the range may have changed: the
     // place the page wants, or the other side's share, is taken again.
     if (target !== null) apply();

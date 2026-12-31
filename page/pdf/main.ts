@@ -247,6 +247,9 @@ addEventListener("message", (event) => {
     // waits for the resize that shows the frame.
     pending = null;
     target = { page: message.page, at: message.at };
+    // A new follow overrides what this side has not reported yet. Without a
+    // held place, `apply` would take where the view is for the reader's move.
+    hold.hold(scrollY, layout());
     apply();
     return;
   }
