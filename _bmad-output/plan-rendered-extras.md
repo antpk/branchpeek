@@ -66,7 +66,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - [x] same -- `picture`/`source` for the colour scheme
 - [x] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
 - [x] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
-- [ ] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
+- [x] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
 - [ ] `test/browser/extras.browser.ts` -- real-browser checks; measure smoothness on a large made-up PDF; screenshots
 
 **Acceptance Criteria:**
@@ -134,15 +134,33 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Matrix audit: S1 (one side scrolled, other goes to the same page and place) and S4 (echo) are covered by the new browser test, which ran and passed. S3 (one side missing) is handled -- a side with no pages or no size leads nothing and has nothing to link -- but is not separately exercised by a test.
 - The browser test task's smoothness measurement and screenshots remain; the HTML sides-linked task is the next one.
 
+**HTML sides linked -- `page/html/main.ts`, `page/src/html-frame.ts`, `page/src/renderers/html.ts` (done, commit `17ff366`, tests pass).**
+
+- The HTML frame keeps a `createHold()` of the place the page last set and a `target` share from the other side. A `follow` (checked by `readFollow`, parent only, after the draw, and only for a `"page"` mode frame) stores the share; `apply()` scrolls to `share * max` with `behavior: "instant"` -- the file's CSS may set `scroll-behavior: smooth` -- then holds. `max` is `scrollHeight - innerHeight`; with no range or no size the target waits.
+- Every programmatic scroll is held the same way: `restore()` scrolls instantly and holds, a follow that arrived before the draw is taken there, and after the pictures decode the target is applied again when the reader has not moved (else the held place is). `layout()` is the `scrollHeight innerWidth innerHeight` string; a move across a change of it is no lead.
+- On resize (also when a hidden frame gets a size again) the landing place is held at once, so a target that arrived while the frame had no size is not dropped as a move, and is then applied. The scroll report is one per animation frame (saved `requestAnimationFrame`) instead of the 100 ms timer: `lead` is `shareOf` only when the frame has a size and the place is not the held one; a leading report clears the target and holds, and the scroll listener drops the target as soon as `hold.leads` says the reader moved.
+- The page side marks its sheet `data-linked`, re-dispatches a frame `lead` as a `CustomEvent` carrying the share, and forwards a `follow` event to the drawn frame; a follow whose detail is not a number (a PDF lead is a `{page, at}`) is ignored. `rendered-view.ts` is unchanged: it already captures `lead` and dispatches `follow`.
+- Files touched: `page/html/main.ts`, `page/src/html-frame.ts`, `page/src/renderers/html.ts`, this plan file.
+- Changed lines: 122 (85+14+4+1+17+1 across the three files), within the brief's about 100.
+- Matrix audit: S2 (one side scrolled, other goes to the same share) and S4 (echo never moves the other side) are covered by the real-browser test below, which ran and passed; S2's "not scrollable: stays" is the `max <= 0` path, covered by the code and not separately exercised.
+
+**Browser test task -- `test/browser/extras.browser.ts` (HTML sides-linked part done, commit `9d36f53`; the PDF smoothness measurement and screenshots remain).**
+
+- One real-browser test on a made-up sample of two changed HTML files (a plain one and one whose CSS sets `html{scroll-behavior:smooth}`), each old side about 2 screens and each new one 4 times as long, with a `<script>` and an outside picture that must never run or load: scrolling the old side to 50% brings the new side to 50% of its range, the old side does not move again afterwards, scrolling the new side to its end brings the old side to its end, and the smooth file behaves the same. The frames are waited on to settle (both have a size and a resting height) before any scroll. `check()` asserts the file's script ran nothing and the outside picture loaded nothing.
+- Files touched: `test/browser/extras.browser.ts`, this plan file.
+- Changed lines: 173.
+- Verified: `npm run build:page && cargo build --release --locked`; `npm run test:browser` (5 pass / 0 fail); `npm test` (196 / 0); `npm run types` clean; `npm run lint` exit 0 (its 2 warnings and 1 info are pre-existing, in files this run did not touch); `node scripts/scan.ts` clean.
+- No bug in the linking code was found by the test; one was found by reading the PDF frame against it and fixed before commit: `rest()` now holds the landing place before applying a target, so a follow that arrived while the frame had no size is not dropped as a move when the frame is shown again (the PDF frame's `rest()` settles first; the HTML one did not).
+
 ## Auto Run Result
 
 Status: in-progress
 
-- Summary: the follow/lead rules item (item 4) is built, tested and committed on `rendered-extras`, on the route and review this run's brief set (oneshot, no review); the plan stays `in-progress` for the three remaining tasks: PDF sides linked (S1, S3, S4), HTML sides linked (S2, S4), and the PDF smoothness measurement and screenshots of the browser task. Items 1-3 and the HTML-in-Markdown browser part are earlier commits (`ae99566`, `2e62bc3`, `b4862b0`, `cc68840`).
-- Files changed: `page/src/pdf-rules.ts`, `page/src/html-rules.ts`, `page/pdf/main.ts`, `page/html/main.ts`, `test/pdf.test.ts`, `test/html-rules.test.ts`, this plan file (task ticked, notes, result).
+- Summary: the HTML sides are linked (S2, S4) and checked in a real browser, on `rendered-extras`, on the route and review this run's brief set (oneshot, no review); the plan stays `in-progress` for the remaining task: the PDF smoothness measurement and screenshots of the browser task. The PDF sides, the rules and items 1-4 are earlier commits (`88e355b`, `ae99566`, `2e62bc3`, `b4862b0`, `cc68840`).
+- Files changed: `page/html/main.ts`, `page/src/html-frame.ts`, `page/src/renderers/html.ts`, `test/browser/extras.browser.ts`, this plan file (task ticked, notes, result).
 - Review: none, no lenses launched, as the run's brief set.
-- Verification performed: `npm run build:page`, `npm test` 196 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean.
-- Residual risks: the rules are not wired into the frames yet, so no user-visible change; the linking tasks must read back a `lead` they now receive and honour the `follow` the PDF frame drops; the drawing code still has no test of its own past the real-browser run.
+- Verification performed: `npm run build:page && cargo build --release --locked`, `npm test` 196 pass / 0 fail, `npm run test:browser` 5 pass / 0 fail, `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean.
+- Residual risks: the browser test exercises the two-sided case in two columns only -- a one-column view, a side that is added or deleted (S3) and frames with no range are not separately exercised; the PDF smoothness measurement and screenshots of the browser task remain.
 
 ## Plan Change Log
 
