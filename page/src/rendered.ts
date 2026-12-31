@@ -1,16 +1,17 @@
 // The rules of the Rendered view: which files have one, which sides it shows,
 // what it says, and where a reload comes back to. Pure.
 
-import type { Entry, Version } from "./model.ts";
+import type { Entry, Version, Versions } from "./model.ts";
 import { byteSize, shortCommit } from "./view.ts";
 
 export type Side = "old" | "new";
 /** Each kind has one renderer module in renderers/. */
-export type Kind = "picture";
+export type Kind = "picture" | "table";
 
-/** The same names as the server sends the bytes of. */
 const KINDS: [Kind, RegExp][] = [
+  // The same names as the server sends the bytes of.
   ["picture", /\.(png|jpe?g|gif|webp|avif|ico|svg)$/i],
+  ["table", /\.[ct]sv$/i],
 ];
 
 /** How a file of this name is rendered, or null: then it is only code. */
@@ -35,6 +36,17 @@ export function bytesRoute(
   side: Side,
 ): string {
   return `bytes/${snapshot}/${number}/${side}`;
+}
+
+/**
+ * Whether two readings of a file are sure to draw the same. Only its text says
+ * so: of bytes there is no more than a size.
+ */
+export function sameText(a: Versions, b: Versions): boolean {
+  const same = (one: Version, other: Version) =>
+    one.type !== "binary" &&
+    Object.entries(one).join("\0") === Object.entries(other).join("\0");
+  return same(a.old, b.old) && same(a.new, b.new);
 }
 
 export const BROKEN_PICTURE =

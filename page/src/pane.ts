@@ -547,8 +547,8 @@ export function setUpPane(
         loading = false;
         actions.read();
         // Kept over a swap; from before a reload when there was nothing.
-        const top =
-          rendered.sides().length > 0 ? area.scrollTop : (place?.scroll ?? 0);
+        const fresh = rendered.sides().length === 0;
+        const top = place?.scroll ?? 0;
         surface(area);
         say("");
         drawnNote = entry.conflicted ? CONFLICT : "";
@@ -556,7 +556,7 @@ export function setUpPane(
         rendered.show(made);
         drawnLabels = named;
         drawSides();
-        area.scrollTop = top;
+        rendered.restore(made, fresh, top);
         return;
       }
       loading = false;
@@ -664,16 +664,24 @@ export function setUpPane(
   for (const side of ["old", "new"] as const) {
     sideButtons[side].addEventListener("click", () => {
       if (!place) return;
+      // The other side of a table starts at the same rows.
+      const at = rendered.position();
       place.side = side;
       savePlace(place);
       drawSides();
+      if (at) rendered.scrollTo(at);
     });
   }
-  area.addEventListener("scroll", () => {
-    if (!place || rendered.sides().length === 0) return;
-    place.scroll = area.scrollTop;
-    savePlace(place);
-  });
+  // Captured: a scroll of a part inside does not bubble.
+  area.addEventListener(
+    "scroll",
+    (event) => {
+      if (!place || rendered.sides().length === 0) return;
+      place.scroll = (event.target as HTMLElement).scrollTop;
+      savePlace(place);
+    },
+    true,
+  );
 
   // The arrows, for the lines' columns: the component keeps two in step when
   // one is scrolled, so only the one with the longest lines is.

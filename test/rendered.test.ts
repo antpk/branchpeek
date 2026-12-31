@@ -8,6 +8,7 @@ import {
   pictureFacts,
   pictureSide,
   renderKind,
+  sameText,
   sidePath,
   sidesOf,
   svgHasSize,
@@ -25,7 +26,7 @@ const entry = (state: Entry["state"], more: Partial<Entry> = {}): Entry => ({
   ...more,
 });
 
-test("only pictures have a rendered view yet", () => {
+test("pictures and tables have a rendered view", () => {
   for (const name of [
     "a.png",
     "b.JPG",
@@ -38,7 +39,10 @@ test("only pictures have a rendered view yet", () => {
   ]) {
     assert.equal(renderKind(name), "picture", name);
   }
-  for (const name of ["a.md", "b.csv", "c.mmd", "png", "a.png/b", "a.svgz"]) {
+  for (const name of ["a.csv", "d/b.TSV"]) {
+    assert.equal(renderKind(name), "table", name);
+  }
+  for (const name of ["a.md", "b.csvx", "c.mmd", "png", "a.png/b", "a.svgz"]) {
     assert.equal(renderKind(name), null, name);
   }
 });
@@ -128,6 +132,20 @@ test("a stored place that is missing or garbage is none", () => {
   });
   const place = { path: "a", deleted: true, scroll: 9, side: "old" };
   assert.deepEqual(parsePlace(JSON.stringify(place)), place);
+});
+
+test("only unchanged text is sure to draw the same", () => {
+  const of = (text: string) => ({
+    old: { type: "missing" as const },
+    new: { type: "text" as const, text },
+  });
+  assert.equal(sameText(of("a"), of("a")), true);
+  assert.equal(sameText(of("a"), of("b")), false);
+  const bytes = { type: "binary" as const, size: 1 };
+  assert.equal(
+    sameText({ old: bytes, new: bytes }, { old: bytes, new: bytes }),
+    false,
+  );
 });
 
 test("the queue runs two at once, and drops what is aborted", async () => {

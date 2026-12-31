@@ -554,6 +554,51 @@ button[aria-disabled="true"] {
   font-size: 0.85rem;
 }
 
+/* A table's side is as high as the area, and its sheet scrolls in it. */
+.rendered-side:has(.sheet) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100cqh;
+  padding: 0;
+  text-align: left;
+}
+
+.rendered-side:has(.sheet) p {
+  padding: 0.5rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sheet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Not collapsed borders: those would not stay with a sticky header. */
+.sheet table {
+  width: max-content;
+  border-spacing: 0;
+}
+
+.sheet :is(th, td) {
+  max-width: 24rem;
+  padding: 0.2rem 0.6rem;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sheet th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+}
+
 /* The same gutter for all, so that the headings stand over the columns. */
 #code,
 #rendered,
