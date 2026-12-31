@@ -1,7 +1,8 @@
-// What the built program and a real browser do with two extras: HTML inside
+// What the built program and a real browser do with three extras: HTML inside
 // Markdown keeps the order and the nesting of the file, nothing from the file
 // runs, loads, or changes an element, and the colour scheme picks the drawn
-// picture; and the two sides of a changed PDF scroll together.
+// picture; the two sides of a changed PDF scroll together; and the two sides
+// of a changed HTML page scroll together.
 // Run with `node --test test/browser/extras.browser.ts`, after
 // `npm run build:page && cargo build --release --locked`.
 import assert from "node:assert/strict";
@@ -478,6 +479,174 @@ test("the two sides of a changed PDF scroll together", {
     // for by the spot, not by the pixels of the older width.
     await waitPlace(oldFrame, { page: 1, at: 0.5 });
 
+    check(run, EXPECTED);
+  });
+});
+
+/**
+ * A made-up HTML page: `count` paragraphs of made-up text, a script that must
+ * never run, and a picture from another host that must never be asked for.
+ */
+function htmlPage(count: number, style = ""): string {
+  return [
+    style,
+    "<script>alert(1)</script>",
+    '<img src="http://outside.invalid/pixel.png" alt="far">',
+    ...Array.from(
+      { length: count },
+      (_, i) =>
+        `<p>Made-up paragraph ${i + 1}: the quick brown fox and the lazy dog walked home through the rain, and back again to the meadow by the old stone wall.</p>`,
+    ),
+  ].join("\n\n");
+}
+
+/** Two changed HTML files: each old side is about 2 screens, each new one 4 times as long. */
+function htmlSample(): Sample {
+  const smooth = "<style>html{scroll-behavior:smooth}</style>";
+  return {
+    before: {
+      "plain.html": htmlPage(20),
+      "smooth.html": htmlPage(24, smooth),
+    },
+    after: {
+      "plain.html": htmlPage(80),
+      "smooth.html": htmlPage(96, smooth),
+    },
+  };
+}
+
+/** The paragraph count of an HTML frame, or -1 for any other frame. */
+const PARAGRAPHS = `location.pathname === '/html'
+  ? Array.from(Document.prototype.querySelectorAll.call(document, 'p')).length
+  : -1`;
+
+/** The two frames of an HTML file, once both are drawn: old first. */
+async function htmlSides(
+  run: Run,
+  oldCount: number,
+  newCount: number,
+): Promise<[Frame, Frame]> {
+  const { frames } = run.browser;
+  for (let tries = 0; ; tries++) {
+    const found: { x: number; count: number; frame: Frame }[] = [];
+    for (const frame of frames()) {
+      const count = (await frame
+        .evaluate(PARAGRAPHS)
+        .catch(() => -1)) as number;
+      if (count === oldCount || count === newCount) {
+        found.push({ x: (await frame.reveal()).x, count, frame });
+      }
+    }
+    const pair = found.sort((a, b) => a.x - b.x);
+    if (
+      pair.length === 2 &&
+      pair[0].count === oldCount &&
+      pair[1].count === newCount
+    ) {
+      return [pair[0].frame, pair[1].frame];
+    }
+    assert.ok(tries < 500, "the old and the new HTML frame");
+    await pause(20);
+  }
+}
+
+/**
+ * Waits until the frame has a size, its document scrolls, and its height
+ * rests: the frames settle before a reader moves one.
+ */
+async function settled(frame: Frame): Promise<void> {
+  let last = -1;
+  for (let tries = 0; ; tries++) {
+    const [width, height, tall] = (await frame.evaluate(
+      "[innerWidth, innerHeight, document.documentElement.scrollHeight]",
+    )) as [number, number, number];
+    if (width > 0 && height > 0 && tall > height && tall === last) return;
+    last = tall;
+    assert.ok(tries < 500, "the frame settles");
+    await pause(20);
+  }
+}
+
+/** Scrolls `frame` to `share` of its scroll range, as a reader would. */
+const toShare = (frame: Frame, share: number) =>
+  frame.evaluate(`(() => {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    scrollTo({ top: ${share} * max, left: scrollX, behavior: 'instant' });
+    return max;
+  })()`);
+
+/** Waits until `frame` rests within `tol` of `share` of its scroll range. */
+async function waitShare(
+  frame: Frame,
+  share: number,
+  tol = 0.005,
+): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    const at = (await frame.evaluate(
+      "document.documentElement.scrollHeight > innerHeight ? scrollY / (document.documentElement.scrollHeight - innerHeight) : -1",
+    )) as number;
+    if (Math.abs(at - share) <= tol) return;
+    assert.ok(tries < 500, `the frame reaches the share ${share}`);
+    await pause(20);
+  }
+}
+
+test("the two sides of a changed HTML page scroll together", {
+  timeout: 120_000,
+}, async (t) => {
+  await withSample(t, htmlSample, async (run) => {
+    const { browser } = run;
+    await run.open();
+
+    // The plain file: the old side about 2 screens, the new 4 times as long.
+    await choose(browser, "plain.html");
+    await click(browser, "document.getElementById('as-rendered')", "Rendered");
+    const [oldFrame, newFrame] = await htmlSides(run, 20, 80);
+    await settled(oldFrame);
+    await settled(newFrame);
+
+    // Scrolling the old side to half its range brings the new side to half
+    // of its range.
+    await toShare(oldFrame, 0.5);
+    await waitShare(newFrame, 0.5);
+
+    // The old side does not move again afterwards: no chasing.
+    const held = (await oldFrame.evaluate("scrollY")) as number;
+    await pause(400);
+    assert.equal(
+      (await oldFrame.evaluate("scrollY")) as number,
+      held,
+      "the old side rests where the reader put it",
+    );
+
+    // Scrolling the new side to its end brings the old side to its end.
+    await toShare(newFrame, 1);
+    await waitShare(oldFrame, 1);
+    const [top, end] = (await oldFrame.evaluate(
+      "[scrollY, document.documentElement.scrollHeight - innerHeight]",
+    )) as [number, number];
+    assert.ok(
+      Math.abs(top - end) <= 1,
+      "the old side rests at its end, not past it",
+    );
+
+    // The smooth file behaves the same: the file's CSS may ask for a smooth
+    // scroll, and the linked place is still set at once.
+    await choose(browser, "smooth.html");
+    const [smoothOld, smoothNew] = await htmlSides(run, 24, 96);
+    await settled(smoothOld);
+    await settled(smoothNew);
+    await toShare(smoothOld, 0.5);
+    await waitShare(smoothNew, 0.5);
+    const smoothHeld = (await smoothOld.evaluate("scrollY")) as number;
+    await pause(400);
+    assert.equal(
+      (await smoothOld.evaluate("scrollY")) as number,
+      smoothHeld,
+      "the smooth side rests where the reader put it",
+    );
+
+    // The file's script and its outside picture ran and loaded nothing.
     check(run, EXPECTED);
   });
 });
