@@ -73,3 +73,6 @@
 - source_plan: `_bmad-output/plan-rendered-pages.md`
   summary: Text in a PDF that needs character maps or a missing standard font may not be drawn.
   evidence: Left out to save 1.5 MB; the page says so above the pages where pdf.js reports it.
+- source_plan: `_bmad-output/plan-t3-button.md`
+  summary: Listen-and-move for a tab that arrives before its command was not built. The known limit stays (a gap over 1 s opens the folder of the last used click).
+  evidence: In the T3 Code desktop app, connected remotely, three warm presses had the tab arrive 29 to 72 ms before the command started. That is far below the 1 s settle, but it is only three presses on one connection.
