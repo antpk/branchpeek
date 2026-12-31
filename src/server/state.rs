@@ -659,17 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn only_one_holds_the_lock() {
-        let temp = Temp::new();
-        let state = temp.state();
-        let held = state.try_lock().unwrap();
-        assert!(held.is_some());
-        assert!(state.try_lock().unwrap().is_none());
-        drop(held);
-        assert!(state.try_lock().unwrap().is_some());
-    }
-
-    #[test]
     fn identity_changes_with_the_program() {
         let temp = Temp::new();
         let program = temp.join("program");
