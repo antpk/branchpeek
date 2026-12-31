@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::net::Shutdown;
+use std::net::{Ipv4Addr, Shutdown, TcpListener};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -284,6 +285,17 @@ impl Starter {
             .mode(0o600)
             .open(client.state.log_path())?;
         self.logged = Some(log.metadata()?.len());
+        // Takes the lock and binds the port before the server starts, so
+        // that a connection arriving first waits in the queue instead of
+        // being refused. When either is not possible, starts as before.
+        let handed = match client.state.try_lock()? {
+            Some(lock) => match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+                Ok(web) => Some((lock, web)),
+                // The port is taken: the server says so, as it always has.
+                Err(_) => None,
+            },
+            None => None,
+        };
         let mut command = Command::new(std::env::current_exe()?);
         command
             .args(["serve", "--port", &port.to_string()])
@@ -294,6 +306,20 @@ impl Starter {
         for (name, _) in std::env::vars_os() {
             if name.as_bytes().starts_with(b"GIT_") {
                 command.env_remove(name);
+            }
+        }
+        // The two descriptors to hand over, when both are high enough: the
+        // server's own three belong to it.
+        let handover = handed
+            .as_ref()
+            .map(|(lock, web)| (lock.as_raw_fd(), web.as_raw_fd()))
+            .filter(|(lock, web)| *lock >= 3 && *web >= 3);
+        match handover {
+            Some((lock, web)) => {
+                command.env("BRANCHPEEK_HANDOVER", format!("{lock},{web}"));
+            }
+            None => {
+                command.env_remove("BRANCHPEEK_HANDOVER");
             }
         }
         let limit = descriptor_limit();
@@ -310,10 +336,19 @@ impl Starter {
                 for descriptor in 3..limit {
                     libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
                 }
+                // The two handed over stay open; nothing else may keep them.
+                if let Some((lock, web)) = handover {
+                    for descriptor in [lock, web] {
+                        libc::fcntl(descriptor, libc::F_SETFD, 0);
+                    }
+                }
                 Ok(())
             });
         }
         self.child = Some(command.spawn()?);
+        // Only the server holds them now. If it fails, the kernel closes
+        // the socket and any queued connection is reset; nobody hangs.
+        drop(handed);
         Ok(())
     }
 

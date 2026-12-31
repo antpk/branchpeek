@@ -8,6 +8,7 @@ use std::hint::black_box;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::os::unix::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,6 +67,15 @@ pub struct StateDir {
 #[derive(Debug)]
 pub struct ServerLock {
     _file: File,
+}
+
+impl ServerLock {
+    /// The descriptor of the held lock, to hand to a child that starts the
+    /// server. Dropping it closes the descriptor; the lock is then the
+    /// child's alone.
+    pub fn as_raw_fd(&self) -> libc::c_int {
+        self._file.as_raw_fd()
+    }
 }
 
 impl StateDir {
@@ -144,6 +154,35 @@ impl StateDir {
         let _ = fs::remove_file(&draft);
         made?;
         read_key(&path)
+    }
+
+    /// Takes a lock descriptor handed over by the starting command: it must
+    /// be the same file as the lock in this folder, and it must hold the
+    /// lock. The adopted lock is held until it is dropped.
+    pub fn adopt_lock(&self, fd: libc::c_int) -> io::Result<ServerLock> {
+        let path = self.dir.join(LOCK_FILE);
+        let cannot = |e: io::Error| {
+            io::Error::new(e.kind(), format!("cannot adopt {}: {e}", path.display()))
+        };
+        // SAFETY: the descriptor belongs to this process and is used nowhere
+        // else; ownership passes to the lock, which closes it when dropped.
+        let file = unsafe { File::from_raw_fd(fd) };
+        let held = file.metadata().map_err(cannot)?;
+        let lock = fs::metadata(&path).map_err(cannot)?;
+        if held.dev() != lock.dev() || held.ino() != lock.ino() {
+            return Err(refusal(format!(
+                "the handed-over lock is not {}; refusing it",
+                path.display()
+            )));
+        }
+        match file.try_lock() {
+            Ok(()) => Ok(ServerLock { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(refusal(format!(
+                "another process holds {}; refusing the handed-over lock",
+                path.display()
+            ))),
+            Err(TryLockError::Error(e)) => Err(cannot(e)),
+        }
     }
 
     /// Takes the server's lock, or `None` if another process holds it.

@@ -8,11 +8,16 @@
 #[path = "git/fixture.rs"]
 mod fixture;
 
+use branchpeek::server::state::StateDir;
+
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -739,9 +744,209 @@ fn launches_at_once_make_one_server() {
         }
         // The losers end by themselves.
         wait_until("one server", || sandbox.servers().len() == 1);
+        // The one that stays holds the lock and listens on the port the
+        // addresses name: a starting command handed it both before it ran.
+        let server = sandbox.server();
+        let inodes = listening_inodes(addresses[0].port);
+        assert!(
+            !inodes.is_empty(),
+            "nothing listens on {}",
+            addresses[0].port
+        );
+        let targets: Vec<PathBuf> = descriptors_of(server)
+            .into_iter()
+            .map(|(_, target)| target)
+            .collect();
+        assert!(
+            targets.contains(&sandbox.state().join("server.lock")),
+            "the server holds no lock: {targets:?}"
+        );
+        assert!(
+            targets.iter().any(|target| listens_on(target, &inodes)),
+            "the server holds no listener on {}: {targets:?}",
+            addresses[0].port
+        );
         sandbox.run(&["stop"]).success();
         wait_until("no server", || sandbox.servers().is_empty());
     }
+}
+
+/// The inodes of the sockets listening on this port, from `/proc/net/tcp`.
+fn listening_inodes(port: u16) -> Vec<u64> {
+    let local = format!("0100007F:{port:04X}");
+    fs::read_to_string("/proc/net/tcp")
+        .unwrap()
+        .lines()
+        .skip(1)
+        .filter(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.len() > 9 && fields[1] == local && fields[3] == "0A"
+        })
+        .filter_map(|line| line.split_whitespace().nth(9).unwrap().parse().ok())
+        .collect()
+}
+
+/// The descriptors of a process: its number and what it points at.
+fn descriptors_of(pid: u32) -> Vec<(OsString, PathBuf)> {
+    let folder = PathBuf::from(format!("/proc/{pid}/fd"));
+    fs::read_dir(&folder)
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            Some((entry.file_name(), fs::read_link(entry.path()).ok()?))
+        })
+        .collect()
+}
+
+/// Whether a descriptor points at a socket listening on one of these inodes.
+fn listens_on(target: &Path, inodes: &[u64]) -> bool {
+    target
+        .to_str()
+        .and_then(|target| target.strip_prefix("socket:["))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|rest| rest.parse::<u64>().ok())
+        .is_some_and(|inode| inodes.contains(&inode))
+}
+
+/// Whether a descriptor is close-on-exec, from its fdinfo flags.
+fn close_on_exec(pid: u32, fd: &OsStr) -> bool {
+    let flags = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.display())).unwrap();
+    flags
+        .lines()
+        .find_map(|line| line.strip_prefix("flags:").map(str::trim))
+        .and_then(|value| u32::from_str_radix(value, 8).ok())
+        .is_some_and(|flags| flags & 0o2000000 != 0)
+}
+
+#[test]
+fn a_connection_made_before_the_server_starts_gets_an_answer() {
+    let sandbox = Sandbox::new();
+    // The test does what the starting command does: takes the lock, binds
+    // the port, then hands both to the server it starts.
+    let state = StateDir::prepare(sandbox.state()).unwrap();
+    let lock = state.try_lock().unwrap().expect("the lock is free");
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = web.local_addr().unwrap().port();
+    // A connection that arrives before any server runs waits in the queue.
+    let mut early = connect(port);
+    early
+        .write_all(b"GET /style.css HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        .unwrap();
+    early.shutdown(Shutdown::Write).unwrap();
+
+    let descriptors = [lock.as_raw_fd(), web.as_raw_fd()];
+    assert!(descriptors.iter().all(|&fd| fd >= 3), "{descriptors:?}");
+    let mut command = sandbox.command();
+    command
+        .args(["serve", "--port", &port.to_string()])
+        .stderr(Stdio::null())
+        .env(
+            "BRANCHPEEK_HANDOVER",
+            format!("{},{}", descriptors[0], descriptors[1]),
+        );
+    // SAFETY: the descriptors are this process's, and `fcntl` is safe to
+    // call between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in descriptors {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut server = Guarded(command.spawn().unwrap());
+    // Only the server holds them now.
+    drop(lock);
+    drop(web);
+
+    // The waiting connection is answered, not refused.
+    let reply = receive(&early).expect("an answer to the waiting connection");
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    assert_eq!(sandbox.servers().len(), 1);
+    sandbox.run(&["stop"]).success();
+    wait_until("no server", || sandbox.servers().is_empty());
+    server.0.wait().unwrap();
+}
+
+#[test]
+fn the_handed_over_descriptors_reach_no_child_of_the_server() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("handed");
+
+    // A `git` first on the path that writes out what it can see, then runs
+    // the real one.
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on the path");
+    let bin = sandbox.root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let stand_in = bin.join("git");
+    fs::write(
+        &stand_in,
+        "#!/bin/sh\n{\n  for link in /proc/self/fd/*; do readlink \"$link\"; done\n  tr '\\0' '\\n' < /proc/self/environ\n} > \"$BRANCHPEEK_TEST_DUMP\"\nexec \"$BRANCHPEEK_TEST_REAL\" \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    let dump = sandbox.root.join("git-saw");
+    // The server this starts is the one that runs the stand-in.
+    let mut command = sandbox.command();
+    command
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var_os("PATH")
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            ),
+        )
+        .env("BRANCHPEEK_TEST_DUMP", &dump)
+        .env("BRANCHPEEK_TEST_REAL", &real)
+        .arg(&folder);
+    let address = Address::parse(&finish(command).success());
+    let server = sandbox.server();
+
+    // The command did hand them over: the server was started with the
+    // variable (this file keeps what a process was started with).
+    let started_with = fs::read(format!("/proc/{server}/environ")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&started_with).contains("BRANCHPEEK_HANDOVER="),
+        "the command handed nothing over"
+    );
+
+    // The lock and the listening socket are close-on-exec in the server.
+    let lock = sandbox.state().join("server.lock");
+    let inodes = listening_inodes(address.port);
+    assert!(!inodes.is_empty(), "nothing listens on {}", address.port);
+    let mut held = [None, None];
+    for (fd, target) in descriptors_of(server) {
+        if target == lock {
+            held[0] = Some(fd);
+        } else if listens_on(&target, &inodes) {
+            held[1] = Some(fd);
+        }
+    }
+    for (what, fd) in ["the lock", "the listening socket"].into_iter().zip(held) {
+        let fd = fd.unwrap_or_else(|| panic!("{what} is not among the server's descriptors"));
+        assert!(
+            close_on_exec(server, &fd),
+            "{what} ({}) is not close-on-exec",
+            fd.display()
+        );
+    }
+
+    // A request makes the server run git: the stand-in sees neither the
+    // lock, nor a socket, nor the handover.
+    address.facts();
+    let saw = fs::read_to_string(&dump).expect("the stand-in git ran");
+    assert!(!saw.contains("server.lock"), "{saw}");
+    assert!(!saw.contains("socket:["), "{saw}");
+    assert!(!saw.contains("BRANCHPEEK_HANDOVER"), "{saw}");
+    sandbox.run(&["stop"]).success();
 }
 
 #[test]
