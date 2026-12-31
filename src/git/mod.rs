@@ -2,6 +2,7 @@
 
 mod list;
 mod moves;
+mod name;
 mod path;
 mod read;
 mod run;
@@ -12,8 +13,10 @@ use std::fmt;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub use list::{Entry, Kind, State};
+pub use name::{Named, identify};
 pub use path::RepoPath;
 pub use read::{Version, Versions};
 use run::{Git, Output};
@@ -35,6 +38,8 @@ pub enum Error {
     BadPath,
     /// Neither the base nor the working folder has such a file.
     NotFound,
+    /// The deadline passed; see [`Repository::set_deadline`].
+    Timeout,
     /// Git failed; the text is its own message.
     Git(String),
     Io(io::Error),
@@ -54,6 +59,7 @@ impl fmt::Display for Error {
             Error::UnrelatedHistories => f.write_str("the target shares no history with HEAD"),
             Error::BadPath => f.write_str("not a path inside the repository"),
             Error::NotFound => f.write_str("no such file in the comparison"),
+            Error::Timeout => f.write_str("git took too long and was stopped"),
             Error::Git(message) => write!(f, "git failed: {message}"),
             Error::Io(error) => write!(f, "could not run git: {error}"),
         }
@@ -145,12 +151,28 @@ pub struct Repository {
 impl Repository {
     /// Opens the repository or linked worktree that holds `dir`.
     pub fn open(dir: impl AsRef<Path>) -> Result<Repository, Error> {
-        let dir = dir.as_ref();
+        Repository::open_with(dir.as_ref(), None)
+    }
+
+    /// Like [`Repository::open`], with a deadline that also covers opening.
+    pub fn open_until(dir: impl AsRef<Path>, deadline: Instant) -> Result<Repository, Error> {
+        Repository::open_with(dir.as_ref(), Some(deadline))
+    }
+
+    /// From now on, any git process still running at `deadline` is killed with
+    /// whatever it started, none is started after it, and the call that needed
+    /// it returns [`Error::Timeout`].
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        self.git.set_deadline(Some(deadline));
+    }
+
+    fn open_with(dir: &Path, deadline: Option<Instant>) -> Result<Repository, Error> {
         if !dir.is_dir() {
             return Err(Error::NotARepository);
         }
         // Git is always told an absolute folder.
-        let given = Git::new(std::path::absolute(dir)?);
+        let mut given = Git::new(std::path::absolute(dir)?);
+        given.set_deadline(deadline);
         let kind = given.output(
             &["rev-parse", "--is-bare-repository", "--is-inside-git-dir"],
             None,
@@ -175,7 +197,7 @@ impl Repository {
 
         // `core.worktree` can name any folder. Accept the root only if git,
         // started there, finds this same repository.
-        let git = Git::new(&root);
+        let git = given.at(&root);
         let back = git.output(&["rev-parse", "--absolute-git-dir"], None, &[])?;
         if back.code != 0 || path_from(back).canonicalize()? != git_dir.canonicalize()? {
             return Err(Error::ForeignWorkTree);

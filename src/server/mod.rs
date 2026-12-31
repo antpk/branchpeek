@@ -26,6 +26,7 @@
 //! `hello`, `list` and `stop` must keep their form across builds, because a
 //! command of another build relies on them to replace this one.
 
+mod api;
 pub mod client;
 pub mod entrance;
 pub mod http;
@@ -43,7 +44,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use self::entrance::{Decision, Entrance, FolderId, Timing};
+use self::entrance::{Decision, Entrance, FolderId, TabId, Timing};
 use self::http::{Connection, ReadError, Response, Status};
 use self::pages::Route;
 use self::state::{Folders, Key, StateDir};
@@ -59,6 +60,7 @@ const MAX_CONTROL: usize = 8 * 1024;
 const POLL: Duration = Duration::from_millis(100);
 const HTML: &str = "text/html; charset=utf-8";
 const TEXT: &str = "text/plain; charset=utf-8";
+const JSON: &str = "application/json";
 
 /// How [`serve`] ended. A server that runs never returns: it ends with its
 /// process.
@@ -77,6 +79,7 @@ struct Shared {
     state: Mutex<State>,
     /// Notified after any change to the entrance.
     changed: Condvar,
+    api: api::Api,
 }
 
 struct State {
@@ -152,6 +155,7 @@ pub unsafe fn serve(port: u16) -> io::Result<Outcome> {
             entrance: Entrance::new(timing),
         }),
         changed: Condvar::new(),
+        api: api::Api::default(),
     });
     let for_web = Arc::clone(&shared);
     thread::Builder::new().spawn(move || {
@@ -219,14 +223,22 @@ fn page(shared: &Shared, mut stream: TcpStream) {
     let response = match http::read_request(&mut stream, WEB_TIME) {
         Ok(request) => {
             let (route, right_key) = pages::route(&request.target, &shared.key);
+            // Only our own page asks these, so no other site may.
+            let right_key = right_key && !matches!(route, Route::Enter | Route::Listen(_));
             match http::check(&request, right_key) {
                 Err(http::Refusal::Forbidden) => Response::empty(Status::Forbidden),
                 Err(http::Refusal::Method) => Response::empty(Status::MethodNotAllowed),
-                Ok(()) if route == Route::Entrance => match enter(shared, &stream) {
-                    Some(response) => response,
-                    None => return,
-                },
-                Ok(()) => respond(shared, &route),
+                Ok(()) => {
+                    let answer = match route {
+                        Route::Enter => enter(shared, &stream),
+                        Route::Listen(since) => listen(shared, &stream, since),
+                        _ => Some(respond(shared, &route)),
+                    };
+                    let Some(response) = answer else {
+                        return;
+                    };
+                    response
+                }
             }
         }
         Err(ReadError::Bad) => Response::empty(Status::BadRequest),
@@ -237,7 +249,7 @@ fn page(shared: &Shared, mut stream: TcpStream) {
     }
 }
 
-/// Every route but the entrance.
+/// Every route that is answered at once.
 fn respond(shared: &Shared, route: &Route) -> Response {
     let found = |id: &str| -> Option<(FolderId, PathBuf)> {
         let id = pages::parse_id(id)?;
@@ -248,18 +260,29 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             "text/javascript; charset=utf-8",
             crate::MAIN_JS,
         )),
-        Route::List => Some(Response::content(
-            HTML,
-            pages::list(&shared.key, &shared.lock().folders, &[]),
+        Route::Style => Some(Response::content(
+            "text/css; charset=utf-8",
+            crate::STYLE_CSS,
         )),
+        Route::Licences => Some(Response::content(TEXT, crate::NOTICES)),
+        Route::OpenScript => Some(Response::content(
+            "text/javascript; charset=utf-8",
+            crate::OPEN_JS,
+        )),
+        Route::Opening => Some(Response::content(HTML, pages::opening())),
+        Route::List => {
+            // Taken first, so that the state is not held while the list is made.
+            let open = open_folders(&shared.lock());
+            Some(Response::content(HTML, pages::list(&shared.key, &open)))
+        }
         Route::Bare(id) => {
             found(id).map(|(id, _)| Response::redirect(pages::folder_address(&shared.key, id)))
         }
         Route::Page(id) => found(id).map(|_| Response::content(HTML, crate::INDEX_HTML)),
-        Route::Facts(id) => {
-            found(id).map(|(_, path)| Response::content("application/json", pages::facts(&path)))
+        Route::Data(id, ref data) => return api::respond(shared, pages::parse_id(id), data),
+        Route::Enter | Route::Listen(_) | Route::Missing => {
+            return Response::empty(Status::NotFound);
         }
-        Route::Entrance | Route::Missing => return Response::empty(Status::NotFound),
     };
     response.unwrap_or_else(|| Response {
         status: Status::NotFound,
@@ -270,23 +293,64 @@ fn respond(shared: &Shared, route: &Route) -> Response {
     })
 }
 
-/// Holds a new tab until the entrance decides. `None` if the tab closed.
+/// The open folders, copied so that the list is made without holding the state.
+fn open_folders(state: &State) -> Vec<(FolderId, PathBuf)> {
+    let folders = state.folders.iter();
+    folders.map(|(id, path)| (id, path.to_owned())).collect()
+}
+
+/// Holds a new tab until the entrance decides, then says where to go or what
+/// to list. `None` if the tab closed.
 fn enter(shared: &Shared, stream: &TcpStream) -> Option<Response> {
-    let list = |state: &State, clicked: &[FolderId]| {
-        Response::content(HTML, pages::list(&shared.key, &state.folders, clicked))
+    let mut state = shared.lock();
+    let tab = state.entrance.arrive(shared.now());
+    shared.changed.notify_all();
+    let (state, decision) = hold(shared, stream, state, tab)?;
+    let clicked = match decision {
+        Decision::Go(id) => return Some(go(shared, id)),
+        Decision::List(clicked) => clicked,
+        _ => Vec::new(),
+    };
+    // The mark and the list are of one moment: a later click is heard.
+    let since = state.entrance.mark();
+    let open = open_folders(&state);
+    drop(state);
+    let list = pages::list_json(&shared.key, &open, &clicked, since);
+    Some(Response::content(JSON, list))
+}
+
+/// Holds a tab that shows the list until a click made after `since` sends it
+/// somewhere, or for a minute.
+fn listen(shared: &Shared, stream: &TcpStream, since: &str) -> Option<Response> {
+    let Ok(since) = since.parse() else {
+        return Some(Response::empty(Status::NotFound));
     };
     let mut state = shared.lock();
-    let arrived = state.entrance.arrive(shared.now());
+    let tab = state.entrance.listen(since, shared.now());
     shared.changed.notify_all();
-    let tab = match arrived {
-        Ok(tab) => tab,
-        Err(clicked) => return Some(list(&state, &clicked)),
-    };
+    let decision = hold(shared, stream, state, tab)?.1;
+    Some(match decision {
+        Decision::Go(id) => go(shared, id),
+        _ => Response::content(JSON, "{\"wait\":false}"),
+    })
+}
+
+fn go(shared: &Shared, id: FolderId) -> Response {
+    // A folder's address has nothing to escape.
+    let address = pages::folder_address(&shared.key, id);
+    Response::content(JSON, format!("{{\"go\":\"{address}\"}}"))
+}
+
+/// Waits until the entrance decides about `tab`. `None` if it closed first.
+fn hold<'a>(
+    shared: &'a Shared,
+    stream: &TcpStream,
+    mut state: MutexGuard<'a, State>,
+    tab: TabId,
+) -> Option<(MutexGuard<'a, State>, Decision)> {
     loop {
         let now = shared.now();
-        let response = match state.entrance.evaluate(tab, now) {
-            Decision::Go(id) => Response::redirect(pages::folder_address(&shared.key, id)),
-            Decision::List(clicked) => list(&state, &clicked),
+        match state.entrance.evaluate(tab, now) {
             Decision::Wait(until) => {
                 let time = until.saturating_sub(now).min(POLL);
                 let (waited, _) = shared
@@ -303,11 +367,12 @@ fn enter(shared: &Shared, stream: &TcpStream) -> Option<Response> {
                     shared.changed.notify_all();
                     return None;
                 }
-                continue;
             }
-        };
-        shared.changed.notify_all();
-        return Some(response);
+            decision => {
+                shared.changed.notify_all();
+                return Some((state, decision));
+            }
+        }
     }
 }
 

@@ -4,10 +4,100 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Branchpeek</title>
+    <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/main.js"></script>
   </head>
   <body>
-    <h1>Branchpeek</h1>
-    <p id="status"></p>
+    <header>
+      <div class="where">
+        <button id="panel-toggle" class="icon" type="button" aria-controls="panel" aria-expanded="true" aria-label="Files" title="Show or hide the file panel (b)">☰</button>
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: focus shows the folder in a narrow window -->
+        <h1 id="repository" tabindex="0" aria-describedby="folder">Branchpeek</h1>
+        <span id="branch"></span>
+        <span id="folder" class="path"></span>
+        <span id="loading" role="status"></span>
+        <button id="reload" class="icon" type="button" aria-label="Reload" title="Read the repository again (r)">↻</button>
+        <button class="icon" type="button" popovertarget="keys-help" aria-label="Keys" title="List of keys (?)">?</button>
+      </div>
+      <div class="compare">
+        <fieldset aria-label="What to compare">
+          <button id="mode-uncommitted" type="button" aria-pressed="false" title="Only what is not committed yet" disabled>Uncommitted</button>
+          <button id="mode-branch" type="button" aria-pressed="false" disabled>Branch →</button>
+          <select id="target" aria-label="Branch to compare with" disabled></select>
+        </fieldset>
+        <p id="sentence"></p>
+        <p id="branch-reason" role="status" hidden></p>
+      </div>
+      <p id="problem" role="status"></p>
+    </header>
+    <main id="main">
+      <nav id="panel" aria-label="Files">
+        <div class="tools">
+          <input id="filter" type="search" placeholder="Filter by name (/)" aria-label="Filter files by name" autocomplete="off" spellcheck="false" />
+          <label><input id="changes-only" type="checkbox" /> Changes only (c)</label>
+          <span id="count" role="status"></span>
+        </div>
+        <p id="tree-note" role="status"></p>
+        <div id="tree"></div>
+      </nav>
+      <!-- biome-ignore lint/a11y/useSemanticElements: a separator that resizes is not an hr -->
+      <div id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="panel" aria-label="Width of the file panel" aria-valuenow="320"></div>
+      <section id="pane" aria-label="Chosen file">
+        <div id="file-head" hidden>
+          <div class="file-title">
+            <div class="file-names">
+              <h2 id="file-path">File</h2>
+              <span id="file-from"></span>
+            </div>
+            <span id="file-state"></span>
+          </div>
+          <div class="file-tools">
+            <span class="position"><span id="file-position" role="status"></span></span>
+            <span class="group">
+              <span aria-hidden="true">File</span>
+              <button id="previous-file" class="icon" type="button" aria-label="Previous changed file" title="Previous changed file (k)">←</button>
+              <button id="next-file" class="icon" type="button" aria-label="Next changed file" title="Next changed file (j)">→</button>
+            </span>
+            <span class="group">
+              <span aria-hidden="true">Change</span>
+              <button id="previous-change" class="icon" type="button" aria-label="Previous change" title="Previous change (p)">↑</button>
+              <button id="next-change" class="icon" type="button" aria-label="Next change" title="Next change (n)">↓</button>
+            </span>
+            <span class="group shown">
+              <select id="view" aria-label="View" title="View: auto, side by side or one column (u)">
+                <option value="auto">Auto</option>
+                <option value="split">2 columns</option>
+                <option value="unified">1 column</option>
+              </select>
+              <button id="whole" type="button" aria-pressed="false" aria-label="Whole file" title="Whole file: show unchanged lines too (e)" hidden>Whole</button>
+              <button id="wrap" type="button" aria-pressed="false" aria-label="Wrap long lines" title="Wrap long lines (w)" hidden>Wrap</button>
+            </span>
+          </div>
+        </div>
+        <p id="file-note" role="status"></p>
+        <p id="file-message" role="status"></p>
+        <p id="file-again" hidden><button type="button">Reload</button></p>
+        <div id="sides" hidden></div>
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled with the keys -->
+        <section id="code" aria-label="File contents" tabindex="0" hidden></section>
+      </section>
+    </main>
+    <div id="keys-help" popover>
+      <h2>Keys</h2>
+      <dl>
+        <dt>n / p</dt><dd>Next or previous change, going on to the next file</dd>
+        <dt>j / k</dt><dd>Next or previous changed file</dd>
+        <dt>u</dt><dd>View: auto, side by side, one column</dd>
+        <dt>e</dt><dd>Whole file, or changes with their surroundings</dd>
+        <dt>w</dt><dd>Wrap long lines</dd>
+        <dt>← / →</dt><dd>Scroll long lines sideways</dd>
+        <dt>r</dt><dd>Read the repository again</dd>
+        <dt>/</dt><dd>Filter files by name</dd>
+        <dt>c</dt><dd>Changes only</dd>
+        <dt>b</dt><dd>Show or hide the file panel</dd>
+        <dt>?</dt><dd>This list</dd>
+        <dt>Esc</dt><dd>Close this list; leave the filter</dd>
+      </dl>
+    </div>
   </body>
 </html>

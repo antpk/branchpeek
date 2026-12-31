@@ -16,3 +16,42 @@
 - source_plan: `_bmad-output/plan-local-server.md`
   summary: Part 4, when it reads files of an open folder, must check the folder is still the one opened (deleted, or replaced by a symlink since).
   evidence: `Folders::open` canonicalizes once and nothing rechecks. Today only the path is served, so nothing is exposed yet.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. A tab that arrives more than 1 s before its own command opens the folder of the last used click, if that click was within 10 s. Possible remedy, not built: a folder page opened by following a used click could keep listening briefly and move if a newer click arrives.
+  evidence: Rule 2 in `src/server/entrance.rs`. The command is written before the page is opened, so this should be rare, and the header names the branch.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. A click that no tab took (its page never loaded) is taken at once, with no settle, by a later tab that arrives before its own command. Same possible remedy.
+  evidence: Rule 1 in `src/server/entrance.rs`.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Known limit, kept on purpose. With a tab already waiting, the first click goes to it at once, even if it belongs to another button's tab, instead of listing both folders. Same possible remedy.
+  evidence: Rule 1 in `src/server/entrance.rs`; the oldest entering tab claims.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: No test runs the page itself (tree, diff pane, reload, markup, bundled differ).
+  evidence: Only pure modules and the two small scripts are tested; a DOM library or headless browser in the checks would be needed.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: A submodule or a sparse checkout entry can be read at a later moment than the list without `stale`.
+  evidence: The stamp covers the working file only; reproduced with a submodule `update-ref` and `update-index --cacheinfo`.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: A file of millions of short lines freezes the page for seconds.
+  evidence: 2,000,000 newlines: one 5.5 s task.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: A sparse checkout builds every list twice.
+  evidence: A skip-worktree file counts as doubtful in `may_have_changed`.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Requests the page gave up on still take git turns for up to 30 s.
+  evidence: On a slow repository, held `j` could answer `busy`.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Git started for a request can outlive a stopped server.
+  evidence: It runs in its own process group, and the server that would kill it is gone.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: The single-letter keys cannot be turned off or changed.
+  evidence: WCAG 2.1.4.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: An entrance list tab that was hidden can miss a click that opened no tab of its own.
+  evidence: It drops its `listen` while hidden, and the click is forgotten after 10 s.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Removing and re-creating `.git` under an open folder (submodule deinit, `worktree repair --relative-paths`) needs `branchpeek` run there again.
+  evidence: The folder is refused as replaced.
+- source_plan: `_bmad-output/plan-tree-and-diff.md`
+  summary: Someone who can write inside a repository's `.git` can still point the folder at another history.
+  evidence: Through `commondir` or `objects/info/alternates`, or by replacing what a `.git` link points to.

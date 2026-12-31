@@ -1,9 +1,12 @@
 //! End-to-end tests of the program: the command, the server it starts and the
 //! pages it serves. Each test has its own `HOME` and state folder, so none can
 //! reach the user's server, and stops whatever it started. Names such as E1, S1
-//! and R1 are the scenarios of the plan.
+//! and R1 are the scenarios of the plan. The E tests print how long each took.
 
 #![cfg(unix)]
+
+#[path = "git/fixture.rs"]
+mod fixture;
 
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -61,10 +64,11 @@ impl Sandbox {
         self.root.join("s")
     }
 
-    /// A made-up folder to open.
+    /// A made-up folder to open, holding a new repository.
     fn folder(&self, name: &str) -> PathBuf {
         let path = self.root.join(name);
         fs::create_dir_all(&path).unwrap();
+        fixture::init(&path);
         path
     }
 
@@ -72,6 +76,8 @@ impl Sandbox {
         let mut command = Command::new(program);
         command
             .env_clear()
+            // Where the server finds git.
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.root.join("home"))
             .env("BRANCHPEEK_STATE_DIR", self.state())
             .env("BRANCHPEEK_PORT", "0")
@@ -106,6 +112,15 @@ impl Sandbox {
 
     fn entrance(&self) -> Address {
         Address::parse(&self.run(&["url"]).success())
+    }
+
+    /// What the entrance's script asks; only these requests are tabs to it.
+    fn enter(&self) -> Address {
+        let entrance = self.entrance();
+        Address {
+            path: format!("{}/enter", entrance.path.strip_suffix("/open").unwrap()),
+            ..entrance
+        }
     }
 
     /// A copy with another modification time: another build. Copied by other
@@ -176,6 +191,16 @@ impl Sandbox {
         let servers = self.servers();
         assert_eq!(servers.len(), 1, "servers: {servers:?}");
         servers[0]
+    }
+
+    /// Opens this many tabs. The first is held before the others are sent, as
+    /// the server's threads may take up later ones in any order.
+    fn held(&self, count: usize, open: impl Fn() -> TcpStream) -> Vec<TcpStream> {
+        let mut tabs = vec![open()];
+        self.wait_for_waiting(1);
+        tabs.extend((1..count).map(|_| open()));
+        self.wait_for_waiting(count);
+        tabs
     }
 
     /// Waits until this many tabs are held by the entrance.
@@ -328,16 +353,30 @@ impl Address {
         get(self.port, &self.path)
     }
 
-    /// The path the folder page shows.
+    /// The start of the facts: the folder they are of.
     fn facts(&self) -> String {
-        let reply = get(self.port, &format!("{}facts", self.path));
-        assert_eq!(reply.status, 200);
-        reply.body
+        let reply = self.data("facts");
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.body.split_once(",\"root\"").unwrap().0.to_owned()
+    }
+
+    /// The folder's data of this name.
+    fn data(&self, name: &str) -> Reply {
+        let reply = get(self.port, &format!("{}{name}", self.path));
+        assert!(
+            reply
+                .head
+                .lines()
+                .any(|line| line == "Content-Type: application/json"),
+            "{}",
+            reply.head
+        );
+        reply
     }
 }
 
 fn facts_of(folder: &Path) -> String {
-    format!("{{\"path\":\"{}\"}}", folder.display())
+    format!("{{\"folder\":\"{}\"", folder.display())
 }
 
 struct Reply {
@@ -355,14 +394,20 @@ impl Reply {
             .expect("a location")
     }
 
-    /// The list of folders, with those marked as just clicked.
+    /// The folders of the entrance's list that are marked as just clicked.
     fn listed(&self) -> Vec<&str> {
         assert_eq!(self.status, 200, "{}", self.head);
-        assert!(self.body.contains("Open folders"), "{}", self.body);
+        assert!(self.body.starts_with("{\"list\":["), "{}", self.body);
         self.body
-            .lines()
-            .filter(|line| line.ends_with("(just clicked)</li>"))
+            .split("},{")
+            .filter(|entry| entry.contains("\"clicked\":true"))
             .collect()
+    }
+
+    /// The number to listen from, after a list.
+    fn since(&self) -> u64 {
+        let (_, since) = self.body.rsplit_once("\"since\":").expect("a mark");
+        since.trim_end_matches('}').parse().unwrap()
     }
 }
 
@@ -423,7 +468,29 @@ fn get(port: u16, path: &str) -> Reply {
 
 fn went_to(stream: &TcpStream, folder: &Address) {
     let reply = receive(stream).expect("a response");
-    assert_eq!(reply.location(), folder.path);
+    went(&reply, folder);
+}
+
+fn went(reply: &Reply, folder: &Address) {
+    assert_eq!(reply.status, 200, "{}", reply.head);
+    assert_eq!(reply.body, format!("{{\"go\":\"{}\"}}", folder.path));
+}
+
+/// Listens from the mark of a list: a tab that shows it.
+fn listen(enter: &Address, list: &Reply) -> TcpStream {
+    tab(&Address {
+        port: enter.port,
+        path: enter
+            .path
+            .replace("/enter", &format!("/listen/{}", list.since())),
+    })
+}
+
+/// Prints how long something took, for `--nocapture`.
+fn took(what: &str, start: Instant) -> Duration {
+    let taken = start.elapsed();
+    println!("{what}: {} ms", taken.as_millis());
+    taken
 }
 
 #[test]
@@ -455,6 +522,7 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
     for header in [
         "Content-Security-Policy: default-src 'none'",
         "script-src 'self'",
+        "style-src 'self'; style-src-attr 'unsafe-inline';",
         "connect-src 'self'",
         "frame-ancestors 'none'",
         "X-Content-Type-Options: nosniff",
@@ -473,12 +541,25 @@ fn a_second_launch_reuses_the_server_and_two_folders_never_mix() {
         "{}",
         script.head
     );
+    for (path, content_type) in [
+        ("/style.css", "text/css; charset=utf-8"),
+        ("/licenses.txt", "text/plain; charset=utf-8"),
+    ] {
+        let reply = get(a.port, path);
+        assert_eq!(reply.status, 200, "{path}");
+        assert!(reply.head.contains(content_type), "{}", reply.head);
+        assert!(!reply.body.is_empty(), "{path}");
+    }
     let bare = get(a.port, a.path.trim_end_matches('/'));
     assert_eq!(bare.location(), a.path);
 
     // Nothing was written into an opened folder.
     for folder in [&first, &second] {
-        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        let names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [".git"]);
     }
 
     sandbox.run(&["stop"]).success();
@@ -699,7 +780,7 @@ fn another_build_reopens_only_the_folders_that_are_still_there() {
     let (kept, gone) = (sandbox.folder("kept"), sandbox.folder("gone"));
     sandbox.open(&kept);
     sandbox.open(&gone);
-    fs::remove_dir(&gone).unwrap();
+    fs::remove_dir_all(&gone).unwrap();
 
     let mut command = sandbox.command_of(&sandbox.other_build());
     command.arg("url");
@@ -737,13 +818,30 @@ fn a_link_into_the_entrance_from_elsewhere_is_followed() {
     let sandbox = Sandbox::new();
     let folder = sandbox.click(&sandbox.folder("linked"));
     let entrance = sandbox.entrance();
-    let request = format!(
-        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\n\
-         Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n",
-        entrance.path, entrance.port
-    );
-    let reply = send(entrance.port, request.as_bytes()).expect("a response");
-    assert_eq!(reply.location(), folder.path);
+    let visit = |path: &str| {
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\n\
+             Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n",
+            entrance.port
+        );
+        send(entrance.port, request.as_bytes()).expect("a response")
+    };
+    let page = visit(&entrance.path);
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("Opening\u{2026}"), "{}", page.body);
+    assert!(page.body.contains("src=\"/open.js\""), "{}", page.body);
+    assert!(page.body.contains("href=\"/style.css\""), "{}", page.body);
+    assert!(!page.body.contains(entrance.key()), "{}", page.body);
+    let script = get(entrance.port, "/open.js");
+    assert_eq!(script.status, 200);
+    assert!(script.head.contains("text/javascript"), "{}", script.head);
+
+    // What the script asks is for our own page only.
+    let enter = sandbox.enter();
+    for path in [&enter.path, &enter.path.replace("/enter", "/listen/0")] {
+        assert_eq!(visit(path).status, 403, "{path}");
+    }
+    went(&enter.get(), &folder);
 }
 
 #[test]
@@ -862,167 +960,244 @@ fn a_kill_during_startup_leaves_nothing_that_blocks() {
 }
 
 #[test]
+fn a_linked_worktree_is_named_after_its_repository() {
+    let sandbox = Sandbox::new();
+    let main = sandbox.folder("sample");
+    let linked = sandbox.root.join("part-1a2b");
+    for args in [
+        &["commit", "-q", "--allow-empty", "-m", "change"][..],
+        &["worktree", "add", "-q", "-b", "topic", "../part-1a2b"],
+    ] {
+        assert!(fixture::git_output(&main, args).status.success());
+    }
+    let address = sandbox.open(&linked);
+    let facts = address.data("facts").body;
+    let expected = format!(
+        "\"root\":\"{}\",\"name\":\"sample\",\"head\":{{\"kind\":\"branch\",\"name\":\"topic\"}}",
+        linked.display()
+    );
+    assert!(facts.contains(&expected), "{facts}");
+    let entrance = sandbox.entrance();
+    let list = get(entrance.port, &format!("/{}/", address.key())).body;
+    let entry = format!(
+        "<span class=\"folder-name\">sample · topic</span><span class=\"folder-path\">{}</span>",
+        linked.display()
+    );
+    assert!(list.contains(&entry), "{list}");
+}
+
+/// The settle time of most E tests: longer than a real server's, so that a
+/// busy machine can answer "at once" well within it.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// Well within the settle time: the answer did not sit it out.
+const AT_ONCE: Duration = Duration::from_secs(2);
+
+/// Settle [`SETTLE`], lookback 10 s, and a wait that no tab of these tests may
+/// sit out before its click arrives.
+fn slow_timing() -> Sandbox {
+    Sandbox::with_timing(3000, 10_000)
+}
+
+#[test]
 fn e1_a_waiting_tab_goes_at_once_on_the_click() {
-    let sandbox = Sandbox::with_timing(6000, 12000);
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let waiting = tab(&sandbox.entrance());
+    let waiting = tab(&sandbox.enter());
     sandbox.wait_for_waiting(1);
 
     let start = Instant::now();
     let x = sandbox.click(&folder);
     went_to(&waiting, &x);
-    // Well before the settle time, which only a late click has to sit out.
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(took("page first, from the click command", start) < AT_ONCE);
 }
 
 #[test]
-fn e2_a_tab_after_the_click_goes_once_things_are_quiet() {
-    let sandbox = Sandbox::with_timing(500, 8000);
-    let folder = sandbox.folder("x");
-    let x = sandbox.click(&folder);
-    let entrance = sandbox.entrance();
+fn e2_a_tab_after_the_click_goes_at_once() {
+    let sandbox = slow_timing();
+    let x = sandbox.click(&sandbox.folder("x"));
+    let enter = sandbox.enter();
 
     let start = Instant::now();
-    went_to(&tab(&entrance), &x);
-    let taken = start.elapsed();
-    assert!(taken >= Duration::from_millis(500), "{taken:?}");
-    assert!(taken < Duration::from_secs(6), "{taken:?}");
+    went_to(&tab(&enter), &x);
+    assert!(took("click first", start) < AT_ONCE);
 }
 
 #[test]
-fn e3_without_a_click_the_tab_gets_the_list() {
-    let sandbox = Sandbox::with_timing(100, 600);
+fn e3_without_a_click_the_tab_gets_the_list_and_hears_a_late_one() {
+    // A short wait: this tab sits it out.
+    let sandbox = Sandbox::with_timing(3000, 2000);
     let folder = sandbox.folder("listed");
     let address = sandbox.open(&folder);
-    let entrance = sandbox.entrance();
+    let enter = sandbox.enter();
 
     let start = Instant::now();
-    let reply = entrance.get();
-    assert!(start.elapsed() >= Duration::from_millis(600));
+    let reply = enter.get();
+    let taken = took("no click, to the list", start);
+    assert!(taken >= Duration::from_millis(2000), "{taken:?}");
+    assert!(taken < Duration::from_millis(2000) + AT_ONCE, "{taken:?}");
     assert!(reply.listed().is_empty());
     assert!(reply.body.contains(&address.path));
     assert!(reply.body.contains(folder.to_str().unwrap()));
+
+    let listener = listen(&enter, &reply);
+    sandbox.wait_for_waiting(1);
+    let start = Instant::now();
+    let x = sandbox.click(&folder);
+    went_to(&listener, &x);
+    assert!(took("late click, to the listener", start) < AT_ONCE);
 }
 
 #[test]
-fn e4_a_new_tab_never_gets_an_earlier_tabs_folder() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e4_a_new_tab_follows_no_click_but_a_newer_one() {
+    let sandbox = slow_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
     let x = sandbox.click(&first);
-    let entrance = sandbox.entrance();
-    went_to(&tab(&entrance), &x);
+    let enter = sandbox.enter();
+    went_to(&tab(&enter), &x);
 
-    let waiting = tab(&entrance);
+    let waiting = tab(&enter);
     sandbox.wait_for_waiting(1);
     let y = sandbox.click(&second);
     went_to(&waiting, &y);
 }
 
-/// Both tabs get the list, with exactly these folders on top.
-fn both_listed(tabs: [TcpStream; 2], clicked: &[&Address]) {
-    for stream in tabs {
-        let reply = receive(&stream).expect("a response");
-        let top = reply.listed();
-        assert_eq!(top.len(), clicked.len(), "{}", reply.body);
-        for address in clicked {
-            assert!(top.iter().any(|line| line.contains(&address.path)));
-        }
-    }
-}
-
 #[test]
-fn e5_two_close_clicks_for_two_folders_list_both() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e5_two_folders_in_quick_succession() {
+    let sandbox = slow_timing();
     let (first, second) = (sandbox.folder("x"), sandbox.folder("y"));
 
-    // Both clicks, then both tabs.
+    // Both clicks, then tabs: the list, with both on top, also for a later tab.
     let x = sandbox.click(&first);
     let y = sandbox.click(&second);
-    let entrance = sandbox.entrance();
-    both_listed([tab(&entrance), tab(&entrance)], &[&x, &y]);
+    let enter = sandbox.enter();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let reply = enter.get();
+        assert!(took("click X, click Y, page", start) < AT_ONCE);
+        let top = reply.listed();
+        assert_eq!(top.len(), 2, "{}", reply.body);
+        assert!(top[0].contains(&y.path) && top[1].contains(&x.path));
+    }
 
-    // Both tabs, then both clicks: neither is taken while tabs outnumber them.
-    // Those above are still unclaimed, so this needs another server.
+    // A tab between them: each goes to its own, at once.
     sandbox.run(&["stop"]).success();
     sandbox.open(&first);
-    let entrance = sandbox.entrance();
-    let tabs = [tab(&entrance), tab(&entrance)];
-    sandbox.wait_for_waiting(2);
+    let enter = sandbox.enter();
+    let start = Instant::now();
+    let tab_x = tab(&enter);
     let x = sandbox.click(&first);
+    went_to(&tab_x, &x);
+    let tab_y = tab(&enter);
     let y = sandbox.click(&second);
-    both_listed(tabs, &[&x, &y]);
+    went_to(&tab_y, &y);
+    assert!(took("page X page Y, both", start) < AT_ONCE);
 }
 
 #[test]
-fn e6_two_tabs_for_one_click_both_list() {
-    let sandbox = Sandbox::with_timing(300, 3000);
+fn e6_two_tabs_for_one_click_both_go_there() {
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let tabs = [tab(&entrance), tab(&entrance)];
-    sandbox.wait_for_waiting(2);
+    let enter = sandbox.enter();
+    let tabs = sandbox.held(2, || tab(&enter));
+
+    let start = Instant::now();
     let x = sandbox.click(&folder);
-    both_listed(tabs, &[&x]);
+    went_to(&tabs[0], &x);
+    assert!(took("two tabs one click, first", start) < AT_ONCE);
+    went_to(&tabs[1], &x);
+    let taken = took("two tabs one click, second", start);
+    assert!(taken >= SETTLE, "{taken:?}");
+    assert!(taken < SETTLE + AT_ONCE, "{taken:?}");
 }
 
 #[test]
-fn e7_a_closed_tab_is_dropped() {
-    let sandbox = Sandbox::with_timing(300, 8000);
+fn e7_abandoned_and_closed_connections_never_bring_the_list() {
+    let sandbox = slow_timing();
     let folder = sandbox.folder("x");
     sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let closed = tab(&entrance);
-    sandbox.wait_for_waiting(1);
-    let live = tab(&entrance);
-    sandbox.wait_for_waiting(2);
-    closed.shutdown(Shutdown::Both).unwrap();
-    drop(closed);
-    sandbox.wait_for_waiting(1);
+    let enter = sandbox.enter();
 
+    // A bare page whose script never ran counts for nothing.
+    let bare = tab(&sandbox.entrance());
+    let _hung = tab(&enter);
+    sandbox.wait_for_waiting(1);
+    let live = tab(&enter);
+    sandbox.wait_for_waiting(2);
+    let start = Instant::now();
     let x = sandbox.click(&folder);
     went_to(&live, &x);
+    let taken = took("abandoned /enter, then the real tab", start);
+    assert!(taken < SETTLE + AT_ONCE, "{taken:?}");
+    assert!(receive(&bare).is_some_and(|reply| reply.body.contains("/open.js")));
+
+    // A closed one takes no click from the next.
+    sandbox.run(&["stop"]).success();
+    sandbox.open(&folder);
+    let enter = sandbox.enter();
+    let closed = tab(&enter);
+    sandbox.wait_for_waiting(1);
+    drop(closed);
+    sandbox.wait_for_waiting(0);
+    let x = sandbox.click(&folder);
+    let start = Instant::now();
+    went_to(&tab(&enter), &x);
+    assert!(took("after a closed tab", start) < AT_ONCE);
+
+    // Nor does a bare page that was never read.
+    let _bare = tab(&sandbox.entrance());
+    let y = sandbox.click(&sandbox.folder("y"));
+    let start = Instant::now();
+    went_to(&tab(&enter), &y);
+    assert!(took("abandoned bare /open, then a tab", start) < AT_ONCE);
 }
 
 #[test]
-fn e8_many_waiting_tabs_leave_other_pages_answering() {
-    let sandbox = Sandbox::with_timing(300, 15000);
+fn e8_many_tabs_leave_room_and_other_pages_answering() {
+    // A wait longer than the test's patience: only being pushed out can answer
+    // the oldest tab with the list.
+    let sandbox = Sandbox::with_timing(1000, 30_000);
     let folder = sandbox.folder("x");
     let address = sandbox.open(&folder);
-    let entrance = sandbox.entrance();
-    let waiting: Vec<TcpStream> = (0..8).map(|_| tab(&entrance)).collect();
-    sandbox.wait_for_waiting(8);
-
-    // Far sooner than the eight, which wait the whole time.
+    let enter = sandbox.enter();
+    let waiting = sandbox.held(8, || tab(&enter));
     let start = Instant::now();
-    for _ in 0..30 {
-        assert!(entrance.get().listed().is_empty());
-    }
-    assert_eq!(address.facts(), facts_of(&folder));
     assert_eq!(address.get().status, 200);
-    sandbox.open(&sandbox.folder("y"));
-    assert!(start.elapsed() < Duration::from_secs(12));
-    sandbox.wait_for_waiting(8);
-    drop(waiting);
-    sandbox.wait_for_waiting(0);
+    assert!(start.elapsed() < Duration::from_secs(3));
+
+    // A ninth pushes out the oldest, which is answered.
+    let ninth = tab(&enter);
+    assert!(
+        receive(&waiting[0])
+            .expect("a response")
+            .listed()
+            .is_empty()
+    );
+    let x = sandbox.click(&folder);
+    went_to(&ninth, &x);
+    for stream in &waiting[1..] {
+        went_to(stream, &x);
+    }
 }
 
 #[test]
-fn e9_two_quick_buttons_give_the_first_tab_the_second_folder() {
-    let sandbox = Sandbox::with_timing(500, 8000);
-    let (first, second) = (sandbox.folder("a"), sandbox.folder("b"));
-    sandbox.open(&first);
-    let entrance = sandbox.entrance();
-    let tab_a = tab(&entrance);
-    sandbox.wait_for_waiting(1);
-
-    // The known limit: B's command beats A's and B's tab.
-    let b = sandbox.click(&second);
-    went_to(&tab_a, &b);
-    // The page says which folder it shows.
-    assert_eq!(b.facts(), facts_of(&second));
-    let a = sandbox.click(&first);
-    went_to(&tab(&entrance), &a);
+fn e9_nine_listeners_drop_the_oldest() {
+    let sandbox = Sandbox::with_timing(100, 100);
+    let folder = sandbox.folder("x");
+    sandbox.open(&folder);
+    let enter = sandbox.enter();
+    let list = enter.get();
+    let listeners = sandbox.held(8, || listen(&enter, &list));
+    let ninth = listen(&enter, &list);
+    let dropped = receive(&listeners[0]).expect("a response");
+    assert_eq!(dropped.body, "{\"wait\":false}");
+    let x = sandbox.click(&folder);
+    went_to(&ninth, &x);
+    for stream in &listeners[1..] {
+        went_to(stream, &x);
+    }
 }
 
 #[test]
@@ -1113,7 +1288,12 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
         assert_eq!(reply.status, status, "{shown}");
         assert_eq!(reply.body, "", "{shown}");
     }
-    for rest in ["/", "/facts", ""] {
+    for rest in ["/facts", "/list", "/file/1/0"] {
+        let unknown = get(port, &format!("/{key}/f/{}{rest}", "0".repeat(32)));
+        assert_eq!(unknown.status, 410, "{rest}");
+        assert!(unknown.body.starts_with(r#"{"error":"folder","#));
+    }
+    for rest in ["/", ""] {
         let unknown = get(port, &format!("/{key}/f/{}{rest}", "0".repeat(32)));
         assert_eq!(unknown.status, 404, "{rest}");
         assert!(
@@ -1184,4 +1364,369 @@ fn a_request_that_is_too_slow_is_dropped() {
         let _ = stream.shutdown(Shutdown::Both);
     });
     assert_eq!(address.facts(), facts_of(&folder));
+}
+
+/// The body of a list, apart from its number.
+fn list(address: &Address, name: &str) -> (u64, String) {
+    let reply = address.data(name);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let rest = reply.body.strip_prefix("{\"snapshot\":").expect("a list");
+    let (number, rest) = rest.split_once(',').unwrap();
+    (number.parse().unwrap(), rest.to_owned())
+}
+
+fn file(address: &Address, list: u64, at: usize) -> String {
+    let reply = address.data(&format!("file/{list}/{at}"));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.body
+}
+
+#[track_caller]
+fn refused(address: &Address, name: &str, status: u16, code: &str) {
+    let reply = address.data(name);
+    assert_eq!(reply.status, status, "{name}: {}", reply.body);
+    let start = format!("{{\"error\":\"{code}\",\"message\":\"");
+    assert!(reply.body.starts_with(&start), "{name}: {}", reply.body);
+}
+
+fn hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn text(content: &str) -> String {
+    format!("{{\"type\":\"text\",\"text\":\"{content}\"}}")
+}
+
+fn versions(old: &str, new: &str) -> String {
+    format!("{{\"old\":{old},\"new\":{new}}}")
+}
+
+const MISSING: &str = r#"{"type":"missing"}"#;
+
+/// Git in a made-up repository, which must succeed.
+fn git(folder: &Path, args: &[&str]) -> String {
+    let output = fixture::git_output(folder, args);
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
+}
+
+fn commit_all(folder: &Path) -> String {
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", "change"]);
+    git(folder, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn the_data_shows_every_kind_of_file_and_changes_nothing() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("sample");
+    let write = |name: &str, content: &str| fs::write(folder.join(name), content).unwrap();
+    write("<i>\"a\"&.txt", "</script>\n");
+    write("binary", "a\0b");
+    write("both", "one\n");
+    write("gone", "gone\n");
+    write("kept", "kept\n");
+    write("old-name", "moved\n");
+    write("edited", "before\n");
+    std::os::unix::fs::symlink("kept", folder.join("link")).unwrap();
+    commit_all(&folder);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    write("both", "theirs\n");
+    commit_all(&folder);
+    git(&folder, &["checkout", "-q", "main"]);
+    write("both", "ours\n");
+    let head = commit_all(&folder);
+    assert!(
+        !fixture::git_output(&folder, &["merge", "other"])
+            .status
+            .success()
+    );
+    write("both", "mine\n");
+    write("edited", "after\n");
+    write("fresh", "new\n");
+    write("binary", "a\0c");
+    fs::remove_file(folder.join("gone")).unwrap();
+    fs::rename(folder.join("old-name"), folder.join("new-name")).unwrap();
+
+    let index = || {
+        let path = folder.join(".git/index");
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        (fs::read(path).unwrap(), modified)
+    };
+    let before = (index(), git(&folder, &["for-each-ref"]));
+    let address = sandbox.open(&folder);
+
+    let facts = address.data("facts").body;
+    let root = folder.display();
+    let targets = ["main", "other"].map(|name| {
+        format!(
+            "{{\"name\":\"{name}\",\"ref\":\"{}\",\"remote\":false}}",
+            hex(&format!("refs/heads/{name}"))
+        )
+    });
+    assert_eq!(
+        facts,
+        format!(
+            "{{\"folder\":\"{root}\",\"root\":\"{root}\",\"name\":\"sample\",\
+             \"head\":{{\"kind\":\"branch\",\"name\":\"main\"}},\"operation\":\"merge\",\
+             \"defaultTarget\":\"{}\",\"targets\":[{}]}}",
+            hex("refs/heads/main"),
+            targets.join(",")
+        )
+    );
+
+    let (number, files) = list(&address, "list");
+    assert_eq!(
+        files,
+        format!(
+            "\"base\":\"{head}\",\"files\":[\"\\u003ci>\\\"a\\\"&.txt\",[\"binary\",\"M\"],\
+             [\"both\",\"Mc\"],[\"edited\",\"M\"],[\"fresh\",\"Nu\"],[\"gone\",\"D\"],\
+             \"kept\",[\"link\",\".l\"],[\"new-name\",\"Ru\",\"old-name\"]]}}"
+        )
+    );
+    let link = r#"{"type":"symlink","target":"kept"}"#;
+    let binary = r#"{"type":"binary","size":3}"#;
+    let script = text("\\u003c/script>\\u000a");
+    let expected = [
+        versions(&script, &script),
+        versions(binary, binary),
+        versions(&text("ours\\u000a"), &text("mine\\u000a")),
+        versions(&text("before\\u000a"), &text("after\\u000a")),
+        versions(MISSING, &text("new\\u000a")),
+        versions(&text("gone\\u000a"), MISSING),
+        versions(&text("kept\\u000a"), &text("kept\\u000a")),
+        versions(link, link),
+        versions(&text("moved\\u000a"), &text("moved\\u000a")),
+    ];
+    for (at, expected) in expected.iter().enumerate() {
+        assert_eq!(&file(&address, number, at), expected, "{at}");
+    }
+
+    let base = git(&folder, &["merge-base", "HEAD", "other"]);
+    let (branch, files) = list(&address, &format!("list/{}", hex("refs/heads/other")));
+    assert!(
+        files.starts_with(&format!("\"base\":\"{base}\",")),
+        "{files}"
+    );
+    assert_eq!(
+        file(&address, branch, 2),
+        versions(&text("one\\u000a"), &text("mine\\u000a"))
+    );
+    // The earlier list is still there.
+    assert_eq!(file(&address, number, 4), expected[4]);
+
+    for target in [
+        "".to_owned(),
+        "zz".to_owned(),
+        "6".to_owned(),
+        hex("other"),
+        hex("HEAD"),
+        hex("refs/heads/other").to_uppercase(),
+        hex("refs/heads/none"),
+        hex(&head),
+    ] {
+        refused(&address, &format!("list/{target}"), 422, "repository");
+    }
+    for name in [
+        format!("file/{number}/9"),
+        format!("file/{number}/-1"),
+        format!("file/{number}/x"),
+        format!("file/{}/0", branch + 1),
+        "file/x/0".to_owned(),
+        "file/0/0".to_owned(),
+    ] {
+        refused(&address, &name, 409, "stale");
+    }
+    // Another folder cannot read this one's list.
+    let other = sandbox.open(&sandbox.folder("another"));
+    refused(&other, &format!("file/{number}/0"), 409, "stale");
+
+    assert_eq!((index(), git(&folder, &["for-each-ref"])), before);
+}
+
+#[test]
+fn a_list_is_stale_once_a_file_or_the_base_has_moved() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("moving");
+    fs::write(folder.join("a"), "one\n").unwrap();
+    fs::write(folder.join("b"), "two\n").unwrap();
+    commit_all(&folder);
+    let address = sandbox.open(&folder);
+
+    let (number, _) = list(&address, "list");
+    fs::write(folder.join("a"), "six\n").unwrap();
+    refused(&address, &format!("file/{number}/0"), 409, "stale");
+    file(&address, number, 1);
+
+    let (number, _) = list(&address, "list");
+    file(&address, number, 0);
+    commit_all(&folder);
+    refused(&address, &format!("file/{number}/1"), 409, "stale");
+
+    let (number, _) = list(&address, "list");
+    fs::remove_file(folder.join("b")).unwrap();
+    refused(&address, &format!("file/{number}/1"), 409, "stale");
+}
+
+#[test]
+fn a_folder_that_is_not_what_was_opened_is_refused() {
+    let sandbox = Sandbox::new();
+    let outer = sandbox.folder("outer");
+    fs::write(outer.join("secret"), "outside\n").unwrap();
+    commit_all(&outer);
+    let parent = outer.join("parent");
+    let folder = parent.join("inner");
+    fs::create_dir_all(&folder).unwrap();
+    let remake = |folder: &Path| {
+        fs::create_dir_all(folder).unwrap();
+        fixture::init(folder);
+        fs::write(folder.join("a"), "one\n").unwrap();
+        commit_all(folder);
+    };
+    let all_refused = |address: &Address, number: u64| {
+        for name in ["facts", "list", &format!("file/{number}/0")] {
+            refused(address, name, 410, "folder");
+        }
+    };
+    let opened = || {
+        let address = sandbox.open(&folder);
+        let (number, _) = list(&address, "list");
+        file(&address, number, 0);
+        (address, number)
+    };
+
+    // Its own `.git` goes, and the repository further up would answer.
+    remake(&folder);
+    let (address, number) = opened();
+    fs::remove_dir_all(folder.join(".git")).unwrap();
+    all_refused(&address, number);
+
+    // Opened again, it is what it is now: part of the outer repository.
+    let again = sandbox.open(&folder);
+    assert_eq!(again.data("facts").status, 200);
+    refused(&again, &format!("file/{number}/0"), 409, "stale");
+
+    // Removed, then made again.
+    remake(&folder);
+    let (address, number) = opened();
+    fs::remove_dir_all(&folder).unwrap();
+    all_refused(&address, number);
+    remake(&folder);
+    all_refused(&address, number);
+
+    // A link to another repository stands in its place.
+    let (address, number) = opened();
+    fs::rename(&folder, parent.join("kept")).unwrap();
+    std::os::unix::fs::symlink(&outer, &folder).unwrap();
+    all_refused(&address, number);
+
+    // The same folder, reached through a link in place of its parent.
+    fs::remove_file(&folder).unwrap();
+    fs::rename(parent.join("kept"), &folder).unwrap();
+    let (address, number) = opened();
+    let moved = outer.join("moved");
+    fs::rename(&parent, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &parent).unwrap();
+    all_refused(&address, number);
+}
+
+#[test]
+fn a_git_that_leads_elsewhere_is_refused_and_ordinary_git_use_is_not() {
+    let sandbox = Sandbox::new();
+    let other = sandbox.folder("other");
+    fs::write(other.join("secret"), "outside\n").unwrap();
+    commit_all(&other);
+    let victim = sandbox.folder("victim");
+    fs::write(victim.join("a"), "one\n").unwrap();
+    commit_all(&victim);
+    let all_refused = |address: &Address| {
+        for name in ["facts", "list"] {
+            refused(address, name, 410, "folder");
+        }
+    };
+    let served = |address: &Address| {
+        address.facts();
+        list(address, "list");
+    };
+
+    let address = sandbox.open(&victim);
+    served(&address);
+    git(&victim, &["checkout", "-q", "-b", "next"]);
+    served(&address);
+    fs::write(victim.join("a"), "two\n").unwrap();
+    commit_all(&victim);
+    served(&address);
+    git(&victim, &["gc", "-q"]);
+    served(&address);
+    let from = other.to_str().unwrap();
+    git(&victim, &["fetch", "-q", from, "main"]);
+    served(&address);
+    git(&victim, &["checkout", "-q", "main"]);
+    served(&address);
+
+    // A `.git` file that names another repository takes the folder's place.
+    let dot_git = victim.join(".git");
+    let away = sandbox.root.join("away");
+    fs::rename(&dot_git, &away).unwrap();
+    let naming = |git_dir: &Path| format!("gitdir: {}\n", git_dir.display());
+    fs::write(&dot_git, naming(&other.join(".git"))).unwrap();
+    all_refused(&address);
+
+    // Opened again, then the same file is made to say something else.
+    fs::write(&dot_git, naming(&away)).unwrap();
+    let address = sandbox.open(&victim);
+    served(&address);
+    fs::write(&dot_git, naming(&other.join(".git"))).unwrap();
+    all_refused(&address);
+}
+
+#[test]
+fn a_folder_without_a_repository_or_commits_says_so() {
+    let sandbox = Sandbox::new();
+    let plain = sandbox.root.join("plain");
+    fs::create_dir(&plain).unwrap();
+    let address = sandbox.open(&plain);
+    for name in ["facts", "list", "list/6d"] {
+        refused(&address, name, 422, "repository");
+    }
+
+    let folder = sandbox.folder("unborn");
+    fs::write(folder.join("a"), "one\n").unwrap();
+    let address = sandbox.open(&folder);
+    let facts = address.data("facts").body;
+    assert!(
+        facts.contains(r#""head":{"kind":"unborn","name":"main"}"#),
+        "{facts}"
+    );
+    assert!(
+        facts.ends_with(r#""defaultTarget":null,"targets":[]}"#),
+        "{facts}"
+    );
+    let (number, files) = list(&address, "list");
+    assert_eq!(files, r#""base":null,"files":[["a","Nu"]]}"#);
+    assert_eq!(
+        file(&address, number, 0),
+        versions(MISSING, &text("one\\u000a"))
+    );
+}
+
+/// Only Linux lets a file have such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf8_is_shown_escaped() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("bytes");
+    let name = std::ffi::OsStr::from_bytes(b"a\xffb");
+    fs::write(folder.join(name), b"\xfe\n").unwrap();
+    let address = sandbox.open(&folder);
+    let (number, files) = list(&address, "list");
+    assert_eq!(files, r#""base":null,"files":[["a\\xffb","Nu"]]}"#);
+    assert_eq!(
+        file(&address, number, 0),
+        versions(MISSING, r#"{"type":"not_utf8"}"#)
+    );
 }

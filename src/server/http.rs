@@ -202,6 +202,12 @@ pub enum Status {
     Forbidden,
     NotFound,
     MethodNotAllowed,
+    Conflict,
+    Gone,
+    Unprocessable,
+    InternalError,
+    Unavailable,
+    GatewayTimeout,
 }
 
 impl Status {
@@ -213,12 +219,20 @@ impl Status {
             Self::Forbidden => "403 Forbidden",
             Self::NotFound => "404 Not Found",
             Self::MethodNotAllowed => "405 Method Not Allowed",
+            Self::Conflict => "409 Conflict",
+            Self::Gone => "410 Gone",
+            Self::Unprocessable => "422 Unprocessable Content",
+            Self::InternalError => "500 Internal Server Error",
+            Self::Unavailable => "503 Service Unavailable",
+            Self::GatewayTimeout => "504 Gateway Timeout",
         }
     }
 }
 
+// `style-src-attr 'unsafe-inline'`: the diff component writes token colours and
+// grid spans as `style` attributes. Style elements stay limited to our own.
 const SECURITY_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
+style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
 frame-ancestors 'none'\r\n\
 X-Content-Type-Options: nosniff\r\n\
 Cache-Control: no-store\r\n\

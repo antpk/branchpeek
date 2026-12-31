@@ -44,8 +44,11 @@ impl Repository {
         deleted.retain(|at| !paired.contains(at));
         new.retain(|at| !paired.contains(at));
         // On failure these stay deleted and new: the list matters more.
-        if let Ok(similar) = self.similar(git, paths, entries, &deleted, &new) {
-            pairs.extend(similar);
+        // Running out of time is no such failure: the list would be wrong.
+        match self.similar(git, paths, entries, &deleted, &new) {
+            Ok(similar) => pairs.extend(similar),
+            Err(Error::Timeout) => return Err(Error::Timeout),
+            Err(_) => {}
         }
 
         let mut gone = vec![false; entries.len()];
@@ -211,7 +214,7 @@ impl Repository {
             return Ok(Vec::new());
         }
 
-        let tmp = Git::new(&scratch.0);
+        let tmp = self.git.at(&scratch.0);
         tmp.run(&["init", "-q", "--template="])?;
         let mut trees = Vec::new();
         for (side, positions) in sides.iter().enumerate() {

@@ -1,0 +1,645 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  --line: light-dark(#d4d4d8, #38383d);
+  --soft: light-dark(#f4f4f5, #1d1d20);
+  --muted: light-dark(#55555c, #adadb4);
+  --accent: light-dark(#0560c4, #6cb4ff);
+  --conflict-color: light-dark(#a1147a, #ff7ad9);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+  color: CanvasText;
+}
+
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden beats any display */
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type="search"] {
+  background: Canvas;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.2rem 0.6rem;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+}
+
+header {
+  position: relative;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  padding: 0.25rem 0.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+
+.where,
+.compare {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.compare {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
+
+/* One height for every control keeps both headers low. */
+:is(header, .file-tools) :is(button, select) {
+  box-sizing: border-box;
+  height: 1.75rem;
+  font: inherit;
+  font-size: 0.93rem;
+}
+
+button.icon {
+  flex: none;
+  min-width: 1.75rem;
+  padding: 0 0.3rem;
+}
+
+/* The repository's name keeps its room; a long branch name gives way. */
+h1 {
+  flex: none;
+  font-size: 1.05rem;
+  margin: 0;
+  max-width: 40%;
+}
+
+h1,
+#branch {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#branch {
+  font-family: ui-monospace, monospace;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+}
+
+#branch:empty {
+  display: none;
+}
+
+.path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  white-space: pre;
+  color: var(--muted);
+}
+
+.path-head,
+.path-tail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.path-head {
+  flex: 0 100 auto;
+}
+
+.path-tail {
+  flex: 0 1 auto;
+}
+
+#loading {
+  margin-left: auto;
+}
+
+/* In a narrow window the folder is in the repository name's tooltip, and shows
+   under the name when the keyboard is on it. */
+@media (max-width: 800px) {
+  .where .path {
+    display: none;
+  }
+
+  .where h1:focus-visible ~ .path {
+    display: flex;
+    flex-wrap: wrap;
+    position: absolute;
+    z-index: 2;
+    top: 2.1rem;
+    left: 0.5rem;
+    max-width: calc(100% - 1rem);
+    box-sizing: border-box;
+    padding: 0.25rem 0.5rem;
+    background: Canvas;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+fieldset {
+  display: flex;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.compare fieldset button {
+  flex: none;
+  border-radius: 0;
+}
+
+.compare fieldset button:first-of-type {
+  border-radius: 4px 0 0 4px;
+}
+
+/* The target is part of the branch button. */
+#mode-branch {
+  border-left: 0;
+}
+
+#target {
+  min-width: 3rem;
+  max-width: 16rem;
+  text-overflow: ellipsis;
+  border-radius: 0 4px 4px 0;
+  border-left: 0;
+}
+
+#mode-branch[aria-pressed="true"] + #target {
+  border-color: var(--accent);
+}
+
+button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: Canvas;
+}
+
+.compare p {
+  margin: 0;
+}
+
+#sentence {
+  flex: 1 1 8rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#branch-reason {
+  flex-basis: 100%;
+}
+
+#branch-reason,
+#loading {
+  color: var(--muted);
+}
+
+#loading {
+  white-space: nowrap;
+}
+
+#problem {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Kept in place while empty, so that a new sentence in it is read out. */
+#problem:empty {
+  position: absolute;
+}
+
+#file-again {
+  margin: 0;
+  padding: 0 0.75rem;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--panel-width, 320px) 6px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#panel {
+  /* The tree asks how wide it is: see tree-style.ts. */
+  container: tree-panel / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tools {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+#filter {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#count {
+  color: var(--muted);
+}
+
+#tree-note {
+  margin: 0;
+  padding: 0.5rem;
+}
+
+#tree-note:empty {
+  padding: 0;
+}
+
+#tree {
+  flex: 1;
+  min-height: 0;
+}
+
+file-tree-container {
+  height: 100%;
+  --trees-bg-override: Canvas;
+  --trees-fg-override: light-dark(#27272a, #d4d4d8);
+  --trees-fg-muted-override: var(--muted);
+  --trees-accent-override: var(--accent);
+  --trees-padding-inline-override: 6px;
+  --trees-status-added-override: light-dark(#0a7a3b, #5ecc71);
+  --trees-status-modified-override: light-dark(#0560c4, #6cb4ff);
+  --trees-status-renamed-override: light-dark(#8a6100, #ffd452);
+  --trees-status-deleted-override: light-dark(#c01c28, #ff7b76);
+  --trees-status-untracked-override: light-dark(#7a3fc4, #c49bff);
+}
+
+#splitter {
+  cursor: col-resize;
+  touch-action: none;
+  border-left: 1px solid var(--line);
+  background: var(--soft);
+}
+
+#splitter:hover,
+#splitter:focus-visible {
+  background: var(--accent);
+}
+
+main.panel-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.panel-hidden #panel,
+.panel-hidden #splitter {
+  display: none;
+}
+
+#pane {
+  container: file-pane / inline-size;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#file-head {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.file-title,
+.file-names,
+.file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+}
+
+.file-title {
+  flex-wrap: nowrap;
+}
+
+.file-names {
+  flex: 1;
+  align-items: baseline;
+  row-gap: 0;
+}
+
+#file-path {
+  margin: 0;
+  font:
+    600 1rem ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+
+#file-from {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+
+#file-from:empty {
+  display: none;
+}
+
+#file-state {
+  flex: none;
+  font-size: 0.93rem;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+  white-space: nowrap;
+}
+
+#file-state[data-state="new"] {
+  color: light-dark(#0a7a3b, #5ecc71);
+}
+
+#file-state[data-state="modified"] {
+  color: light-dark(#0560c4, #6cb4ff);
+}
+
+#file-state[data-state="moved"] {
+  color: light-dark(#8a6100, #ffd452);
+}
+
+#file-state[data-state="deleted"] {
+  color: light-dark(#c01c28, #ff7b76);
+}
+
+#file-state[data-state="untracked"] {
+  color: light-dark(#7a3fc4, #c49bff);
+}
+
+#file-state[data-state="conflicted"] {
+  color: var(--conflict-color);
+}
+
+.position,
+.group > span {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  white-space: nowrap;
+}
+
+.shown {
+  margin-left: auto;
+}
+
+/* In a narrow pane the buttons' row goes without its words: each button still
+   says what it does in its tooltip. */
+@container file-pane (width < 460px) {
+  .file-tools .group > span[aria-hidden] {
+    display: none;
+  }
+}
+
+button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+#file-note,
+#file-message {
+  flex: none;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#file-note {
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+#file-note:empty {
+  display: none;
+}
+
+#code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: light-dark(#ffffff, #0a0a0a);
+}
+
+/* The same gutter for both, so that the headings stand over the columns. */
+#code,
+#sides {
+  scrollbar-gutter: stable;
+}
+
+#sides {
+  flex: none;
+  display: flex;
+  gap: 1rem;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+#sides.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+}
+
+.side {
+  display: flex;
+  min-width: 0;
+  padding: 0 0.5rem;
+  white-space: pre;
+}
+
+#sides:not(.columns) .side + .side {
+  padding-left: 0;
+}
+
+.columns .side + .side {
+  border-left: 1px solid var(--line);
+}
+
+/* A long target name gives way first, and is whole in the tooltip. */
+.side-name,
+.side-rest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-name {
+  flex: 0 100 auto;
+  min-width: 3ch;
+}
+
+.side-rest {
+  flex: 0 1 auto;
+}
+
+/* The theme's colours. The component would set them with a style element, which
+   the content security policy blocks. test/page.test.ts holds them to the
+   theme's own. */
+diffs-container {
+  --diffs-light-bg: #ffffff;
+  --diffs-light: #0a0a0a;
+  --diffs-light-addition-color: #18a46c;
+  --diffs-light-deletion-color: #d52c36;
+  --diffs-light-modified-color: #009fff;
+  --diffs-dark-bg: #0a0a0a;
+  --diffs-dark: #fafafa;
+  --diffs-dark-addition-color: #07c480;
+  --diffs-dark-deletion-color: #ff2e3f;
+  --diffs-dark-modified-color: #009fff;
+}
+
+#keys-help {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  max-width: min(30rem, 90vw);
+}
+
+#keys-help h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+#keys-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 1rem;
+  margin: 0;
+}
+
+#keys-help dt {
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+#keys-help dd {
+  margin: 0;
+}
+
+/* The server's own pages: the entrance and the list. They scroll as a whole. */
+html:has(> body.plain),
+body.plain {
+  height: auto;
+  overflow: auto;
+}
+
+body.plain {
+  display: block;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.plain h1 {
+  font-size: 1.4rem;
+  margin: 0 0 0.5rem;
+  max-width: none;
+  white-space: normal;
+}
+
+.folders {
+  list-style: none;
+  padding: 0;
+}
+
+.folders li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+
+.folders a {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+  text-decoration: none;
+}
+
+.folder-name {
+  color: var(--accent);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.folders a:hover .folder-name {
+  text-decoration: underline;
+}
+
+.folder-path {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.folder-clicked {
+  flex: none;
+  border: 1px solid var(--accent);
+  border-radius: 1rem;
+  padding: 0 0.6rem;
+  font-size: 0.85rem;
+}

@@ -1,9 +1,11 @@
+mod deadline;
 mod env;
 mod facts;
 mod fixture;
 mod large;
 mod list;
 mod moves;
+mod name;
 mod open;
 mod path;
 mod read;
