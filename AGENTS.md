@@ -64,4 +64,4 @@ npm run format           # Biome, rewrites files
 - `tm-grammars` is only there for its NOTICE: keep it at the version whose grammars match `@shikijs/langs`.
 - Node runs `scripts/` and `test/` TypeScript directly: use erasable syntax only and import with the `.ts` extension.
 - Pin exact dependency versions and commit `package-lock.json` and `Cargo.lock`.
-- In CI, keep `contents: read`, no secrets, and pin actions to full commit SHAs.
+- In CI, keep `contents: read`, no secrets, and pin actions to full commit SHAs; the one exception is the release job that creates the draft release, which has `contents: write` and runs no project code.

@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The scan reads every commit, so it needs the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # Installs the version and components named in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+        env:
+          # The tagged commit, so the scan reads it and not a merge.
+          SCAN_REV: ${{ github.sha }}
+      # The downloads are static musl programs, so the release is one too.
+      - run: cargo test --locked --target x86_64-unknown-linux-musl
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Pack the release
+        env:
+          # The tag reaches the script through env, never a run string.
+          TAG: ${{ github.ref_name }}
+        run: node scripts/package.ts "$TAG" target/x86_64-unknown-linux-musl/release/branchpeek release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # The only job that writes, and it runs no project code.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Verify the checksums
+        working-directory: release
+        run: sha256sum -c SHA256SUMS
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          args=(release create "$TAG" --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "Draft built by the release workflow. Check the checksums, then publish.")
+          case "$TAG" in *-rc*) args+=(--prerelease) ;; esac
+          gh "${args[@]}" release/*.tar.gz release/SHA256SUMS
