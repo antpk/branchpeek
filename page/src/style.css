@@ -765,6 +765,37 @@ button[aria-disabled="true"] {
   margin: 0 0 0.5em 1em;
 }
 
+/*
+ * A drawn `picture`: its sources are holders like an `img`'s, and the colour
+ * scheme picks which one shows. Only the first source of each scheme is ever
+ * shown, and the `img` stands in until its scheme has one. Nothing here is a
+ * listener, a `<source>` element or a srcset, and no `display: contents`, so
+ * a link wrapping a picture still works.
+ */
+.markdown .md-src {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .markdown .md-has-dark .md-src-dark {
+    display: inline;
+  }
+
+  .markdown .md-has-dark .md-fallback {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  .markdown .md-has-light .md-src-light {
+    display: inline;
+  }
+
+  .markdown .md-has-light .md-fallback {
+    display: none;
+  }
+}
+
 .markdown tbody tr:nth-child(even) {
   background: var(--soft);
 }

@@ -131,13 +131,25 @@ const VOID = new Set(["br", "hr", "img", "source"]);
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
 /**
+ * The state one open `picture` keeps for the sources inside it. The colour
+ * scheme pick is CSS: the first source of each scheme gets the holder its
+ * scheme shows, a later one of the same scheme is ignored.
+ */
+type Pick = {
+  dark: boolean;
+  light: boolean;
+  /** Source records still waiting for the `img`'s alt and size. */
+  pending: Picture[];
+};
+
+/**
  * One token list being walked, with its own stack of open elements. An element
  * one token opened stays the parent of the tokens that follow, Markdown or
  * HTML, until its closing tag or the end of the list.
  */
 type Scope = {
   /** `made: null` marks an `a` that draws no element: its close is absorbed. */
-  stack: { name: string; made: HTMLElement | null }[];
+  stack: { name: string; made: HTMLElement | null; pick?: Pick }[];
 };
 
 /** A scope of its own: nothing is open yet. */
@@ -186,10 +198,52 @@ function element(
   return made;
 }
 
+/** The innermost open `picture` of this scope, if any. */
+function openPicture(scope: Scope): Scope["stack"][number] | undefined {
+  return scope.stack.findLast((one) => one.pick !== undefined);
+}
+
+/**
+ * A drawn `<source>` inside an open `<picture>`: its own picture record, so
+ * that `loadPictures` and `standIns` apply the same rules as an `img` does.
+ * The holder's class is what the scheme shows; the alt and the size wait for
+ * the `img` that follows. A source outside a picture, or one after the first
+ * of its scheme, is ignored.
+ */
+function sourceElement(
+  page: Page,
+  scope: Scope,
+  attrs: Record<string, string>,
+): void {
+  const picture = openPicture(scope);
+  if (!picture?.made || !picture.pick) return;
+  const dark = attrs.media === "(prefers-color-scheme: dark)";
+  const scheme = dark ? "dark" : "light";
+  if (picture.pick[scheme]) return;
+  picture.pick[scheme] = true;
+  const holder = make(
+    page,
+    "span",
+    picture.made,
+    `md-picture md-src${dark ? " md-src-dark" : " md-src-light"}`,
+  );
+  const record: Picture = {
+    holder,
+    href: attrs.srcset ?? "",
+    alt: "",
+    title: "",
+  };
+  page.pictures.push(record);
+  picture.pick.pending.push(record);
+  picture.made.classList.add(dark ? "md-has-dark" : "md-has-light");
+}
+
 /**
  * A drawn `<img>`: the same picture record a Markdown image makes, so that
- * `loadPictures` and `standIns` apply the same rules. One with no `src` shows
- * its alt text only, and never asks for anything.
+ * `loadPictures` and `standIns` apply the same rules. Inside an open
+ * `picture` it is the fallback its sources stand in for, and its alt and size
+ * are what the picture's sources take. One with no `src` shows its alt text
+ * only, and never asks for anything.
  */
 function pictureElement(
   page: Page,
@@ -197,9 +251,22 @@ function pictureElement(
   parent: Node,
   attrs: Record<string, string>,
 ): void {
-  const holder = make(page, "span", into(scope, parent), "md-picture");
+  const picture = openPicture(scope);
+  const holder = make(
+    page,
+    "span",
+    into(scope, parent),
+    picture ? "md-picture md-fallback" : "md-picture",
+  );
   const align = attrs.align;
   if (align !== undefined) holder.classList.add(`md-${align}`);
+  if (picture?.pick) {
+    for (const one of picture.pick.pending) {
+      one.alt = attrs.alt ?? "";
+      one.width = attrs.width;
+      one.height = attrs.height;
+    }
+  }
   const src = attrs.src;
   if (src === undefined) {
     // An `img` with no address shows its alt text only, and asks for nothing.
@@ -278,8 +345,9 @@ function drawHtml(
         if (VOID.has(name)) {
           if (name === "img") {
             pictureElement(page, scope, parent, attrs);
-          } else if (name !== "source") {
-            // `source` is ignored: media handling is a later task.
+          } else if (name === "source") {
+            sourceElement(page, scope, attrs);
+          } else {
             make(
               page,
               name as keyof HTMLElementTagNameMap,
@@ -320,6 +388,14 @@ function drawHtml(
             break;
           }
           scope.stack.push({ name, made });
+          break;
+        }
+        if (name === "picture") {
+          scope.stack.push({
+            name,
+            made: element(page, scope, parent, name, attrs),
+            pick: { dark: false, light: false, pending: [] },
+          });
           break;
         }
         scope.stack.push({
