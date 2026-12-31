@@ -65,7 +65,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 - [x] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
 - [x] same -- `picture`/`source` for the colour scheme
 - [x] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
-- [ ] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
+- [x] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
 - [ ] `page/html/main.ts`, `html-frame.ts`, `renderers/html.ts` -- HTML sides linked (S2, S4)
 - [ ] `test/browser/extras.browser.ts` -- real-browser checks; measure smoothness on a large made-up PDF; screenshots
 
@@ -123,6 +123,16 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Changed lines: 141 outside the tests, within the brief's 150; the two test files add 147 more (295 in all). The brief's cap reads as the whole item, which the specified shapes and their security tests cannot fit; the rules and callers are the part kept under it.
 - Verified per this run's brief: `npm run build:page`, `npm test` (196 pass, 5 new, 0 fail), `npm run types` clean, `npm run lint` (its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean. The plan's full `## Verification` belongs to the whole plan and later items.
 - Matrix audit, rows in this item's scope: the message shapes and arithmetic S1, S2 and S4 rest on -- follow/lead range checks, page/place arithmetic, share arithmetic, and the echo hold -- are covered by the new tests, which ran and passed. The end-to-end behaviour of S1-S4 needs the frames wired, which this brief excluded and the later tasks of this plan do.
+
+**PDF sides linked -- `page/pdf/main.ts`, `page/src/pdf.ts`, `page/src/rendered-view.ts` (done, tests pass).**
+
+- The PDF frame turns scroll anchoring off (`overflowAnchor = "none"`), keeps a `createHold()` of the place the page last set, and reports a scroll once per frame with `requestAnimationFrame` instead of a 100 ms timer. A report whose place is not the held one carries a `lead` (`spotOf`); the held place carries none, so an echo never moves the other side (S4).
+- A `follow` message stores a `Spot` target; `apply()` scrolls to `topOf(target)` once the document is open and the frame has a size, then holds. The target survives a drawn page changing shape (the draw loop re-applies it), a resize, and the document opening; a follow that arrives while hidden lands on the resize that shows it. A reader move (`hold.leads`) clears it.
+- `pdf.ts` marks its sheet `data-linked`, re-dispatches a frame `lead` as a `CustomEvent` when a report carries one, and forwards a `follow` event to the frame. `rendered-view.ts` captures `lead` on the area, dispatches `follow` to every other side's sheet (never the leader's), and `scrollTo()` skips `data-linked` sheets while `restore()` still moves them; a hidden side leads nothing.
+- Files touched: `page/pdf/main.ts`, `page/src/pdf.ts`, `page/src/rendered-view.ts`, this plan file.
+- Verified: `npm run build:page && cargo build --release --locked`; `node --test test/browser/extras.browser.ts` (2 pass / 0 fail); `npm test` (196 / 0); `npm run test:browser` (all pass); `npm run types` clean; `npm run lint` exit 0 (its warnings and info are pre-existing, in files this item did not touch); `node scripts/scan.ts` clean.
+- Matrix audit: S1 (one side scrolled, other goes to the same page and place) and S4 (echo) are covered by the new browser test, which ran and passed. S3 (one side missing) is handled -- a side with no pages or no size leads nothing and has nothing to link -- but is not separately exercised by a test.
+- The browser test task's smoothness measurement and screenshots remain; the HTML sides-linked task is the next one.
 
 ## Auto Run Result
 
