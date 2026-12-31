@@ -1,7 +1,6 @@
 //! The kinds of file whose bytes are served as they are: pictures, fonts and
 //! PDF. Pure.
 
-/// A kind of file that is served.
 use crate::git::MAX_FILE_BYTES;
 
 /// The most bytes of a PDF's side.
@@ -10,6 +9,7 @@ pub(super) const MAX_PDF_BYTES: u64 = 20 * 1024 * 1024;
 /// A PDF's mark begins within this many first bytes.
 const PDF_PROBE: usize = 1024;
 
+/// A kind of file that is served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Served {
     Png,
