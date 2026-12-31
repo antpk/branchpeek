@@ -62,7 +62,7 @@ context: ['AGENTS.md', 'docs/plan.md']
 
 **Execution:** (one Qwen task each)
 - [x] `page/src/markdown-html.ts`, `test/markdown-html.test.ts` -- pure linear tag tokenizer with the allow list and attribute checks (H4-H8)
-- [ ] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
+- [x] `page/src/renderers/markdown.ts`, `style.css` -- build elements with an open-element stack per token list; links and pictures through existing rules (H1-H3, H7)
 - [ ] same -- `picture`/`source` for the colour scheme
 - [ ] `pdf-rules.ts`, `html-rules.ts`, tests -- `follow` and `lead` message shapes with range checks, page/place arithmetic
 - [ ] `page/pdf/main.ts`, `pdf.ts`, `rendered-view.ts` -- PDF sides linked (S1, S3, S4)
@@ -86,15 +86,28 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Verified per this run's brief: `npm test` (191 pass, 19 new, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), and `node scripts/scan.ts` clean. The timing suite scans 8 hostile inputs of 512 KiB in about 190 ms together. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the whole plan and later items.
 - Matrix audit, rows in this item's scope: H4 -- close pieces carry their raw text and a lone `</div>` stands alone (the renderer decides stray closes, item 2); H5 -- raw-content and disallowed-name tests; H6 -- the attribute tests; H7 -- `javascript:` hrefs are returned as-is (classify runs in item 2); H8 -- the 512 KiB timing tests (`MAX_DEPTH`/`MAX_ELEMENTS` are the renderer's, item 2). All covering tests ran and passed. H1-H3 and S1-S4 belong to later items of this plan.
 
+**Item 2 -- `page/src/renderers/markdown.ts`, `style.css` (done, tests pass).**
+
+- `htmlTokens` pieces are drawn by `drawHtml`: `text` pieces become text nodes of `decodeEntities(value)`; `literal` pieces go into `.md-html` (a `div` for a block token with nothing open, a `span` otherwise). Nothing is parsed: elements are made with `make()`, and only the attributes the design notes name are ever set (`align` as a class, `width`/`height` on table/td/th, `open` on details, `title` where listed). A token with no open or close piece keeps today's `rawHtml` behaviour.
+- One stack per token list (`Scope`): `writeTokens`, each `inline()` run and each list/table-cell list gets its own. `into()` stands every token in the deepest open element, so `<div align="center">` + `# Title` + `</div>` puts the h1 inside the div (H1) and `a <sub>b</sub> c` nests (H2). What is still open stays open until its list ends (H3); its headings get their anchor ids then.
+- Void elements are never pushed. A close tag closes the nearest open element of that name in the same scope, with those inside it; with none open it shows as literal text (H4). A tag that would make the nesting deeper than `MAX_DEPTH`, counting the Markdown depth and the stack, shows as literal text; `make()` still throws `FULL` past `MAX_ELEMENTS` (H8).
+- `anchor()` is factored out of `link()` and both Markdown and HTML links use it: external gets the same attributes, anchor/path the same `control()` and `page.links`. `javascript:`, `data:` or no href makes no element, but its drawn close tag is still absorbed; an `a` inside an open `a` is literal text (H7).
+- `img` pushes the same `Picture` record a Markdown image makes (holder `span.md-picture`), so `loadPictures`/`standIns` apply the same rules; the record gained optional `width`/`height`, set on the loaded copy. An `img` with no `src` shows its alt text only and never asks for anything. `<source>` pieces are ignored and `<picture>` is drawn as a plain element: the colour-scheme pick is item 3.
+- HTML h1-h6 get `tabIndex -1` and the same slug id as Markdown headings, set once the element is closed or its scope ends, so `#anchor` links reach them.
+- CSS: `.md-left` text-align beside the existing centre/right; `.md-picture.md-left`/`.md-right` float a drawn `img`.
+- Files touched: `page/src/renderers/markdown.ts`, `page/src/style.css`, this plan file.
+- Verified per this run's brief: `npm run build:page`, `npm test` (191 pass, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), `node scripts/scan.ts` clean. The real-browser test is a later item; `npm run check` belongs to the whole plan.
+- Matrix audit, rows in this item's scope: H1, H2, H3, H4, H7, H8 are implemented as above; their real-browser checks belong to `test/browser/extras.browser.ts`, a later item. H5, H6 are the tokenizer's (item 1); H7's picture half shares `pictureTarget` through `standIns`.
+
 ## Auto Run Result
 
 Status: in-progress
 
-- Summary: item 1 of the 7 execution tasks is built, tested and committed as `ae99566` on `rendered-extras`; the plan stays `in-progress` for the remaining six tasks, and this run was briefed to do only the first one.
-- Files changed: `page/src/markdown-html.ts` (new, 353 lines: the pure linear `htmlTokens` tokenizer); `test/markdown-html.test.ts` (new, 466 lines, 19 tests); this plan file (task ticked, notes, result).
+- Summary: item 2 of the 7 execution tasks is built, tested and committed on `rendered-extras` (item 1 was `ae99566`); the plan stays `in-progress` for the remaining five tasks, and this run was briefed to do only the second one.
+- Files changed: `page/src/renderers/markdown.ts` (296 insertions, 30 deletions); `page/src/style.css` (15 insertions); this plan file (task ticked, notes, result).
 - Review: none, no lenses launched, as the run's brief set.
-- Verification performed: `npm test` 191 pass / 0 fail (19 new); `npm run types` clean; `npm run lint` exit 0 (its 2 warnings and 1 info are pre-existing in `page/src/style.css`); `node scripts/scan.ts` clean; 8 hostile inputs of 512 KiB scanned together in about 190 ms. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the page-wiring items and has not run.
-- Residual risks: the six remaining tasks (renderer wiring with open-element stack and stray-close handling, `picture`/`source` colour scheme, follow/lead messages, PDF sides linked, HTML sides linked, browser checks); the tokenizer is imported nowhere yet, so no behaviour changes ship with it; `MAX_DEPTH`/`MAX_ELEMENTS` and stray closes are decided by the renderer in item 2.
+- Verification performed: `npm run build:page` clean; `npm test` 191 pass / 0 fail; `npm run types` clean; `npm run lint` exit 0 (its 2 warnings and 1 info are pre-existing in `page/src/style.css`); `node scripts/scan.ts` clean. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the page-wiring items and has not run.
+- Residual risks: the five remaining tasks (`picture`/`source` colour scheme, follow/lead messages, PDF sides linked, HTML sides linked, browser checks); the new drawing has no real-browser test yet, so float, anchor and picture behaviour is unverified in a browser; `<source>` is ignored until item 3.
 
 ## Plan Change Log
 

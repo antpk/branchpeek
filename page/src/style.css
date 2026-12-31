@@ -742,12 +742,27 @@ button[aria-disabled="true"] {
   text-align: left;
 }
 
+.markdown .md-left {
+  text-align: left;
+}
+
 .markdown .md-center {
   text-align: center;
 }
 
 .markdown .md-right {
   text-align: right;
+}
+
+/* A drawn `img` with an `align` floats in its column. */
+.markdown .md-picture.md-left {
+  float: left;
+  margin: 0 1em 0.5em 0;
+}
+
+.markdown .md-picture.md-right {
+  float: right;
+  margin: 0 0 0.5em 1em;
 }
 
 .markdown tbody tr:nth-child(even) {
