@@ -30,7 +30,7 @@ export type List = { snapshot: number; base: string | null; files: Entry[] };
 export type Version =
   | { type: "missing" }
   | { type: "text"; text: string }
-  | { type: "not_utf8" }
+  | { type: "not_utf8"; size: number }
   | { type: "binary"; size: number }
   | { type: "too_large"; size: number; limit: number }
   | { type: "symlink"; target: string }
@@ -195,6 +195,7 @@ function parseVersion(value: unknown): Version {
   switch (type) {
     case "text":
       return { type, text: string(version.text, "text") };
+    case "not_utf8":
     case "binary":
       return { type, size: count(version.size, "size") };
     case "too_large":

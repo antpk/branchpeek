@@ -30,6 +30,7 @@ mod api;
 pub mod client;
 pub mod entrance;
 pub mod http;
+mod image;
 mod pages;
 pub mod state;
 
@@ -269,6 +270,15 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             "text/javascript; charset=utf-8",
             crate::OPEN_JS,
         )),
+        Route::Worker => Some(Response::content(
+            "text/javascript; charset=utf-8",
+            crate::LEX_WORKER_JS,
+        )),
+        Route::Diagram => Some(Response::frame(
+            HTML,
+            crate::DIAGRAM_HTML_GZ,
+            crate::DIAGRAM_CSP,
+        )),
         Route::Opening => Some(Response::content(HTML, pages::opening())),
         Route::List => {
             // Taken first, so that the state is not held while the list is made.
@@ -284,12 +294,13 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             return Response::empty(Status::NotFound);
         }
     };
-    response.unwrap_or_else(|| Response {
-        status: Status::NotFound,
-        ..Response::content(
+    response.unwrap_or_else(|| {
+        let mut response = Response::content(
             TEXT,
             "This folder is not open. Run `branchpeek` in that folder, then reload.\n",
-        )
+        );
+        response.status = Status::NotFound;
+        response
     })
 }
 

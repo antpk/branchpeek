@@ -198,7 +198,7 @@ export function defaultComparison(facts: Facts): Comparison {
   return { mode: "uncommitted" };
 }
 
-function short(commit: string): string {
+export function shortCommit(commit: string): string {
   return commit.slice(0, 7);
 }
 
@@ -207,7 +207,7 @@ export function comparisonSentence(
   comparison: Comparison,
 ): string {
   const { kind, name } = facts.head;
-  const here = kind === "detached" ? `commit ${short(name)}` : name;
+  const here = kind === "detached" ? `commit ${shortCommit(name)}` : name;
   let sentence: string;
   if (kind === "unborn") {
     sentence = `No commits yet on ${name}: every file is new.`;
@@ -225,7 +225,7 @@ export function comparisonSentence(
 
 export function pageTitle(facts: Facts): string {
   const { kind, name } = facts.head;
-  const at = kind === "detached" ? short(name) : name;
+  const at = kind === "detached" ? shortCommit(name) : name;
   return `${facts.name} · ${at} · ${facts.folder}`;
 }
 
@@ -246,7 +246,7 @@ function say(message: string): FileView {
   return { kind: "message", message };
 }
 
-function size(bytes: number): string {
+export function byteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
@@ -254,7 +254,7 @@ function size(bytes: number): string {
 
 function submodule(before: Version, after: Version): FileView {
   const at = (v: { commit: string | null }) =>
-    v.commit === null ? "an unknown commit" : `commit ${short(v.commit)}`;
+    v.commit === null ? "an unknown commit" : `commit ${shortCommit(v.commit)}`;
   if (before.type === "submodule" && after.type === "submodule") {
     return say(
       before.commit === after.commit
@@ -320,11 +320,11 @@ export function describeFile(entry: Entry, versions: Versions): FileView {
   const large = either("too_large");
   if (large) {
     return say(
-      `Too large to show: ${size(large.size)}, and the limit is ${size(large.limit)}.`,
+      `Too large to show: ${byteSize(large.size)}, and the limit is ${byteSize(large.limit)}.`,
     );
   }
   const binary = either("binary");
-  if (binary) return say(`Binary file of ${size(binary.size)}: not shown.`);
+  if (binary) return say(`Binary file of ${byteSize(binary.size)}: not shown.`);
   if (either("not_utf8")) return say("Not UTF-8 text: not shown.");
 
   const name = entry.path;

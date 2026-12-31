@@ -231,13 +231,19 @@ impl Status {
 
 // `style-src-attr 'unsafe-inline'`: the diff component writes token colours and
 // grid spans as `style` attributes. Style elements stay limited to our own.
-const SECURITY_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; \
-style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
-frame-ancestors 'none'\r\n\
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; \
+style-src 'self'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; \
+frame-ancestors 'none'";
+
+/// For bytes from the repository: opened by itself, such a response runs
+/// nothing and loads nothing.
+const FILE_POLICY: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+/// Sent with every response, next to its policy and who may frame it.
+const SECURITY_HEADERS: &str = "\
 X-Content-Type-Options: nosniff\r\n\
 Cache-Control: no-store\r\n\
 Referrer-Policy: no-referrer\r\n\
-X-Frame-Options: DENY\r\n\
 Cross-Origin-Resource-Policy: same-origin\r\n\
 Cross-Origin-Opener-Policy: same-origin\r\n";
 
@@ -248,6 +254,12 @@ pub struct Response {
     /// Where a [`Status::SeeOther`] goes. Never taken from a request.
     pub location: Option<String>,
     pub body: Vec<u8>,
+    /// The `Content-Security-Policy`.
+    policy: &'static str,
+    /// The `X-Frame-Options`.
+    framing: &'static str,
+    /// Whether the body is compressed with gzip.
+    gzip: bool,
 }
 
 impl Response {
@@ -258,6 +270,28 @@ impl Response {
             content_type: None,
             location: None,
             body: Vec::new(),
+            policy: PAGE_POLICY,
+            framing: "DENY",
+            gzip: false,
+        }
+    }
+
+    /// A file of the repository as it is.
+    pub fn file(content_type: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            policy: FILE_POLICY,
+            ..Self::content(content_type, body)
+        }
+    }
+
+    /// A compressed document that our own page puts in a frame. `policy` must
+    /// keep it apart from that page.
+    pub fn frame(content_type: &'static str, gzipped: &[u8], policy: &'static str) -> Self {
+        Self {
+            policy,
+            framing: "SAMEORIGIN",
+            gzip: true,
+            ..Self::content(content_type, gzipped)
         }
     }
 
@@ -278,12 +312,17 @@ impl Response {
 
     fn bytes(&self) -> Vec<u8> {
         let mut head = format!(
-            "HTTP/1.1 {}\r\n{SECURITY_HEADERS}Connection: close\r\nContent-Length: {}\r\n",
+            "HTTP/1.1 {}\r\nContent-Security-Policy: {}\r\n{SECURITY_HEADERS}X-Frame-Options: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
             self.status.line(),
+            self.policy,
+            self.framing,
             self.body.len()
         );
         if let Some(content_type) = self.content_type {
             head += &format!("Content-Type: {content_type}\r\n");
+        }
+        if self.gzip {
+            head += "Content-Encoding: gzip\r\n";
         }
         if let Some(location) = &self.location {
             debug_assert!(!location.contains(['\r', '\n']));

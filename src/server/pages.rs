@@ -15,6 +15,10 @@ pub enum Route<'a> {
     Style,
     Licences,
     OpenScript,
+    /// The script of the page's worker.
+    Worker,
+    /// The frame that draws a diagram. It holds no secret.
+    Diagram,
     /// The entrance: the page that says it is opening, then what its script
     /// asks: where to go, and, after a list, the next click. The number is as
     /// sent.
@@ -39,6 +43,14 @@ pub enum Data<'a> {
     List(Option<&'a str>),
     /// One file of a list: the list's number and the file's position in it.
     File(&'a str, &'a str),
+    /// The bytes of one side of such a file.
+    Bytes(&'a str, &'a str, Side),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Old,
+    New,
 }
 
 /// The route of a target, and whether the target holds the right key.
@@ -49,6 +61,8 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         "/style.css" => Some(Route::Style),
         "/licenses.txt" => Some(Route::Licences),
         "/open.js" => Some(Route::OpenScript),
+        "/lex-worker.js" => Some(Route::Worker),
+        "/diagram" => Some(Route::Diagram),
         _ => None,
     };
     if let Some(route) = open {
@@ -88,6 +102,8 @@ fn data(rest: &str) -> Option<Data<'_>> {
         ["list"] => Some(Data::List(None)),
         ["list", target] => Some(Data::List(Some(target))),
         ["file", list, file] => Some(Data::File(list, file)),
+        ["bytes", list, file, "old"] => Some(Data::Bytes(list, file, Side::Old)),
+        ["bytes", list, file, "new"] => Some(Data::Bytes(list, file, Side::New)),
         _ => None,
     }
 }
@@ -255,6 +271,8 @@ mod tests {
         assert_eq!(route("/style.css", key), (Route::Style, false));
         assert_eq!(route("/licenses.txt", key), (Route::Licences, false));
         assert_eq!(route("/open.js", key), (Route::OpenScript, false));
+        assert_eq!(route("/lex-worker.js", key), (Route::Worker, false));
+        assert_eq!(route("/diagram", key), (Route::Diagram, false));
         for (rest, expected) in [
             ("/", Route::List),
             ("/?a=/b", Route::List),
@@ -270,6 +288,17 @@ mod tests {
             ("/f/ab/list/6d", Route::Data("ab", Data::List(Some("6d")))),
             ("/f/ab/file/1/2", Route::Data("ab", Data::File("1", "2"))),
             ("/f/ab/file/1", Route::Missing),
+            (
+                "/f/ab/bytes/1/2/old",
+                Route::Data("ab", Data::Bytes("1", "2", Side::Old)),
+            ),
+            (
+                "/f/ab/bytes/1/2/new",
+                Route::Data("ab", Data::Bytes("1", "2", Side::New)),
+            ),
+            ("/f/ab/bytes/1/2", Route::Missing),
+            ("/f/ab/bytes/1/2/both", Route::Missing),
+            ("/f/ab/bytes/1/2/new/", Route::Missing),
             ("/f/ab/list/6d/x", Route::Missing),
             ("", Route::Missing),
             ("/open/", Route::Missing),
@@ -280,7 +309,15 @@ mod tests {
             let target = format!("/{k}{rest}");
             assert_eq!(route(&target, key), (expected, true), "{rest}");
         }
-        for target in ["/", "/open", "/x/open", "/x/enter", "//open", "/main.js/"] {
+        for target in [
+            "/",
+            "/open",
+            "/x/open",
+            "/x/enter",
+            "//open",
+            "/main.js/",
+            "/diagram/",
+        ] {
             assert_eq!(route(target, key), (Route::Missing, false), "{target}");
         }
     }

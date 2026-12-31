@@ -26,12 +26,24 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
+// The licences a bundled package may state.
+const ALLOWED =
+  /^(MIT|ISC|0BSD|BSD-[23]-Clause|Apache-2\.0|Unlicense|\(MPL-2\.0 OR Apache-2\.0\))$/i;
+// How the text of the MIT licence starts, for a package that names none.
+const MIT_TEXT = /Permission\s+is\s+hereby\s+granted,\s+free\s+of\s+charge/;
+
 // Packages that ship no licence file. Each states its licence elsewhere.
 const WITHOUT_FILE: Record<string, string> = {
   // Named in its package.json.
   lru_map: `MIT License
 
 Copyright (c) Rasmus Andersson
+
+${MIT}`,
+  // Stated only in its README.
+  fastdom: `MIT License
+
+Copyright (c) 2016 Wilson Page
 
 ${MIT}`,
 };
@@ -78,7 +90,10 @@ export function packageFolders(inputs: string[]): string[] {
   return [...folders].sort();
 }
 
-/** The notice of one npm package. Throws when no licence is known for it. */
+/**
+ * The notice of one npm package. Throws when no licence is known for it, or one
+ * that is not allowed.
+ */
 export function packageNotice(folder: string): string {
   const { name, version, license } = JSON.parse(
     readFileSync(join(folder, "package.json"), "utf8"),
@@ -88,6 +103,14 @@ export function packageNotice(folder: string): string {
     const stated = WITHOUT_FILE[name];
     if (!stated) throw new Error(`no licence text for the package ${name}`);
     texts.unshift(stated);
+  }
+  const allowed = license
+    ? ALLOWED.test(license)
+    : texts.some((text) => MIT_TEXT.test(text));
+  if (!allowed) {
+    throw new Error(
+      `the licence of the package ${name} is not allowed: ${license ?? "not MIT"}`,
+    );
   }
   return section(`${name} ${version} (${license ?? "see below"})`, texts);
 }

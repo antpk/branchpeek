@@ -26,6 +26,26 @@ test("a package with no licence text stops the build", () => {
   }
 });
 
+test("a package with a licence that is not allowed stops the build", () => {
+  const folder = mkdtempSync(join(tmpdir(), "bp-notices-"));
+  try {
+    const manifest = { name: "made-up", version: "1.0.0", license: "EPL-2.0" };
+    writeFileSync(join(folder, "package.json"), JSON.stringify(manifest));
+    writeFileSync(join(folder, "LICENSE"), "Sample licence\n");
+    assert.throws(() => packageNotice(folder), /not allowed: EPL-2\.0/);
+    const unnamed = { name: "made-up", version: "1.0.0" };
+    writeFileSync(join(folder, "package.json"), JSON.stringify(unnamed));
+    assert.throws(() => packageNotice(folder), /not allowed: not MIT/);
+    writeFileSync(
+      join(folder, "LICENSE"),
+      "Permission is hereby granted, free of\ncharge, to any person\n",
+    );
+    assert.match(packageNotice(folder), /made-up 1\.0\.0 \(see below\)/);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
 test("only the bundled grammars' notices are kept", () => {
   const bar = "=".repeat(40);
   const collected = `Intro\n${bar}\nFiles:   one.json, two.json\nFirst\n${bar}\nFiles:   three.json\nSecond\n`;

@@ -54,6 +54,24 @@ pub enum Version {
     },
 }
 
+/// One side of a file with its content whole, binary or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// The bytes of a regular file, no more than [`MAX_FILE_BYTES`].
+    File(Vec<u8>),
+    /// Anything else, or nothing.
+    Other(Version),
+}
+
+impl Content {
+    fn version(self) -> Version {
+        match self {
+            Content::File(bytes) => content(bytes),
+            Content::Other(version) => version,
+        }
+    }
+}
+
 /// Tells which paths are inside a git folder, which need not be named `.git`.
 /// Folders are compared as files, not by their spelling, and each is looked at
 /// once.
@@ -87,7 +105,7 @@ enum Working {
     Other(Version),
     /// A sparse checkout left the file out: this index entry stands for it.
     /// Its blob is as stored, so the old one is compared as stored too.
-    Index(Version),
+    Index(Content),
 }
 
 impl Repository {
@@ -99,6 +117,20 @@ impl Repository {
         path: &RepoPath,
         old_path: Option<&RepoPath>,
     ) -> Result<Versions, Error> {
+        let (old, new) = self.read_content(base, path, old_path)?;
+        Ok(Versions {
+            old: old.version(),
+            new: new.version(),
+        })
+    }
+
+    /// As [`Repository::read`], but keeping the bytes of both sides.
+    pub fn read_content(
+        &self,
+        base: &Base,
+        path: &RepoPath,
+        old_path: Option<&RepoPath>,
+    ) -> Result<(Content, Content), Error> {
         let git = self.working_git()?;
         let mut paths = Paths::new();
         if let Some(commit) = base.commit() {
@@ -129,17 +161,19 @@ impl Repository {
         let old = match old_object {
             // Line endings follow the rules of the file it is compared with.
             Some(object) => base_side(&git, path, &object, &working)?,
-            None => Version::Missing,
+            None => Content::Other(Version::Missing),
         };
         let new = match working {
-            Working::File(bytes) => content(bytes),
-            Working::Other(version) | Working::Index(version) => version,
+            Working::File(bytes) => Content::File(bytes),
+            Working::Other(version) => Content::Other(version),
+            Working::Index(content) => content,
         };
         // A conflicted path is listed even with no version on either side.
-        if old == Version::Missing && new == Version::Missing && !conflicted {
+        let missing = Content::Other(Version::Missing);
+        if old == missing && new == missing && !conflicted {
             return Err(Error::NotFound);
         }
-        Ok(Versions { old, new })
+        Ok((old, new))
     }
 
     fn working_side(
@@ -255,9 +289,7 @@ fn too_large(size: u64) -> Version {
 
 fn content(bytes: Vec<u8>) -> Version {
     let size = bytes.len() as u64;
-    if size > MAX_FILE_BYTES {
-        too_large(size)
-    } else if bytes.iter().take(BINARY_PROBE).any(|&byte| byte == 0) {
+    if bytes.iter().take(BINARY_PROBE).any(|&byte| byte == 0) {
         Version::Binary { size }
     } else {
         match String::from_utf8(bytes) {
@@ -267,24 +299,34 @@ fn content(bytes: Vec<u8>) -> Version {
     }
 }
 
+/// A file's bytes, unless they are more than may be shown.
+fn whole(bytes: Vec<u8>) -> Content {
+    let size = bytes.len() as u64;
+    if size > MAX_FILE_BYTES {
+        Content::Other(too_large(size))
+    } else {
+        Content::File(bytes)
+    }
+}
+
 /// The base's version, with the line endings the working folder would have.
 fn base_side(
     git: &Git,
     path: &RepoPath,
     object: &Object,
     working: &Working,
-) -> Result<Version, Error> {
+) -> Result<Content, Error> {
     if matches!(object.mode, SUBMODULE | SYMLINK) || matches!(working, Working::Index(_)) {
         return stored(git, object);
     }
     let size = blob_size(git, &object.id)?;
     if size > MAX_FILE_BYTES {
-        return Ok(too_large(size));
+        return Ok(Content::Other(too_large(size)));
     }
     let raw = blob(git, &object.id)?;
     // An unchanged file is the same on both sides, whatever the rules say.
     if matches!(working, Working::File(bytes) if *bytes == raw) {
-        return Ok(content(raw));
+        return Ok(whole(raw));
     }
     let mut option = OsString::from("--path=");
     option.push(OsStr::from_bytes(path.as_bytes()));
@@ -294,25 +336,25 @@ fn base_side(
         &option,
         OsStr::new(&object.id),
     ];
-    Ok(content(git.run(&args)?.stdout))
+    Ok(whole(git.run(&args)?.stdout))
 }
 
 /// What git recorded, unconverted.
-fn stored(git: &Git, object: &Object) -> Result<Version, Error> {
+fn stored(git: &Git, object: &Object) -> Result<Content, Error> {
     if object.mode == SUBMODULE {
-        return Ok(Version::Submodule {
+        return Ok(Content::Other(Version::Submodule {
             commit: Some(object.id.clone()),
-        });
+        }));
     }
     let size = blob_size(git, &object.id)?;
     if size > MAX_FILE_BYTES {
-        return Ok(too_large(size));
+        return Ok(Content::Other(too_large(size)));
     }
     let bytes = blob(git, &object.id)?;
     Ok(if object.mode == SYMLINK {
-        Version::Symlink { target: bytes }
+        Content::Other(Version::Symlink { target: bytes })
     } else {
-        content(bytes)
+        whole(bytes)
     })
 }
 

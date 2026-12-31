@@ -10,6 +10,8 @@ export type Settings = {
   view: ViewChoice;
   /** Wrap long lines. Null until chosen: then only one column wraps. */
   wrap: boolean | null;
+  /** Show a file rendered, where it can be, and not as code. */
+  rendered: boolean;
 };
 
 export const SETTINGS_KEY = "branchpeek.panel";
@@ -28,13 +30,14 @@ export function parseSettings(text: string | null): Settings {
   } catch {
     // Garbage: the defaults.
   }
-  const { width, hidden, changesOnly, view, wrap } = found;
+  const { width, hidden, changesOnly, view, wrap, rendered } = found;
   return {
     width: typeof width === "number" && Number.isFinite(width) ? width : null,
     hidden: hidden === true,
     changesOnly: changesOnly === true,
     view: VIEW_CHOICES.find((choice) => choice === view) ?? "auto",
     wrap: typeof wrap === "boolean" ? wrap : null,
+    rendered: rendered === true,
   };
 }
 

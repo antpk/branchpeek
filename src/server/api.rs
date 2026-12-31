@@ -1,5 +1,5 @@
 //! A folder's data as JSON: the facts of its repository, the list of its files
-//! and the two versions of one of them.
+//! and the two versions of one of them. And the bytes of one side of a picture.
 //!
 //! The page never names a path. It asks for a file by the number of a list the
 //! server keeps and the file's position in it, and gets `stale` if the working
@@ -19,11 +19,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::Shared;
 use super::entrance::FolderId;
 use super::http::{Response, Status};
-use super::pages::Data;
+use super::image::Image;
+use super::pages::{Data, Side};
 use super::state::{Identity, Marks, Opened};
 use crate::git::{
-    Base, Comparison, Entry, Error, Facts, Head, Kind, Operation, Repository, State, Version,
-    Versions, identify,
+    Base, Comparison, Content, Entry, Error, Facts, Head, Kind, Operation, Repository, State,
+    Version, Versions, identify,
 };
 
 const JSON: &str = "application/json";
@@ -55,6 +56,7 @@ enum Failure {
     NotOpen,
     Busy,
     Timeout,
+    TooLarge,
     Failed,
 }
 
@@ -78,6 +80,11 @@ impl Failure {
                 "folder",
                 "This folder is not open. Run `branchpeek` in that folder, then reload.",
             ),
+            Self::TooLarge => (
+                Status::Unprocessable,
+                "too_large",
+                "The file is too large to show.",
+            ),
             Self::Busy => (
                 Status::Unavailable,
                 "busy",
@@ -98,10 +105,9 @@ impl Failure {
             "{{\"error\":\"{code}\",\"message\":{}}}",
             Text(message.as_bytes())
         );
-        Response {
-            status,
-            ..Response::content(JSON, body)
-        }
+        let mut response = Response::content(JSON, body);
+        response.status = status;
+        response
     }
 }
 
@@ -277,27 +283,31 @@ impl Snapshots {
 pub(super) fn respond(shared: &Shared, id: Option<FolderId>, data: &Data) -> Response {
     let answer = panic::catch_unwind(AssertUnwindSafe(|| answer(shared, id, data)));
     match answer.unwrap_or(Err(Failure::Failed)) {
-        Ok(body) => Response::content(JSON, body),
+        Ok(response) => response,
         Err(failure) => failure.response(),
     }
 }
 
-fn answer(shared: &Shared, id: Option<FolderId>, data: &Data) -> Result<String, Failure> {
+fn answer(shared: &Shared, id: Option<FolderId>, data: &Data) -> Result<Response, Failure> {
     let (id, opened) = id
         .and_then(|id| Some((id, shared.lock().folders.opened(id)?)))
         .ok_or(Failure::NotOpen)?;
     let _turn = shared.api.gate.enter(WAIT_TIME).ok_or(Failure::Busy)?;
     let deadline = Instant::now() + GIT_TIME;
-    match *data {
+    let body = match *data {
         Data::Facts => {
             let found = Found::new(shared, id, &opened, deadline)?;
             let body = facts_json(&opened.path, &found.facts);
             found.still()?;
-            Ok(body)
+            body
         }
-        Data::List(target) => list(shared, id, &opened, target, deadline),
-        Data::File(list, file) => self::file(shared, id, &opened, list, file, deadline),
-    }
+        Data::List(target) => list(shared, id, &opened, target, deadline)?,
+        Data::File(list, file) => self::file(shared, id, &opened, list, file, deadline)?,
+        Data::Bytes(list, file, side) => {
+            return bytes(shared, id, &opened, list, file, side, deadline);
+        }
+    };
+    Ok(Response::content(JSON, body))
 }
 
 /// The repository of an open folder, checked to be the one it always was.
@@ -449,6 +459,74 @@ fn stamped(found: &Found, base: &Base) -> Result<Vec<Listed>, Failure> {
         .collect())
 }
 
+/// One file of a kept list of this folder.
+struct Chosen {
+    snapshot: Arc<Snapshot>,
+    at: usize,
+}
+
+impl Chosen {
+    fn new(
+        shared: &Shared,
+        id: FolderId,
+        opened: &Opened,
+        list: &str,
+        file: &str,
+    ) -> Result<Self, Failure> {
+        let snapshot = number(list)
+            .and_then(|list| {
+                shared
+                    .api
+                    .snapshots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(list)
+            })
+            .filter(|snapshot| snapshot.folder == id && snapshot.opened == opened.identity)
+            .ok_or(Failure::Stale)?;
+        let at = number(file)
+            .and_then(|at| usize::try_from(at).ok())
+            .filter(|&at| at < snapshot.files.len())
+            .ok_or(Failure::Stale)?;
+        Ok(Self { snapshot, at })
+    }
+
+    fn entry(&self) -> &Entry {
+        &self.snapshot.files[self.at].entry
+    }
+
+    /// Reads the file with `read`, and answers `stale` if the working file or
+    /// the base has moved since the list was made.
+    fn read<T>(
+        &self,
+        shared: &Shared,
+        id: FolderId,
+        opened: &Opened,
+        deadline: Instant,
+        read: impl FnOnce(&Repository, &Base, &Entry) -> Result<T, Error>,
+    ) -> Result<T, Failure> {
+        let (snapshot, listed) = (&self.snapshot, &self.snapshot.files[self.at]);
+        let found = Found::new(shared, id, opened, deadline)?;
+        let same = || listed.stamp == Some(Stamp::of(&found.facts.root, &listed.entry));
+        if !same() {
+            return Err(Failure::Stale);
+        }
+        let base = match found.repository.resolve(&snapshot.comparison) {
+            Ok(base) if base.commit() == snapshot.base.commit() => base,
+            Ok(_) | Err(Error::UnknownTarget | Error::NoCommits | Error::UnrelatedHistories) => {
+                return Err(Failure::Stale);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let read = read(&found.repository, &base, &listed.entry);
+        found.still()?;
+        if !same() {
+            return Err(Failure::Stale);
+        }
+        Ok(read?)
+    }
+}
+
 fn file(
     shared: &Shared,
     id: FolderId,
@@ -457,42 +535,48 @@ fn file(
     file: &str,
     deadline: Instant,
 ) -> Result<String, Failure> {
-    let snapshot = number(list)
-        .and_then(|list| {
-            shared
-                .api
-                .snapshots
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(list)
-        })
-        .filter(|snapshot| snapshot.folder == id && snapshot.opened == opened.identity)
-        .ok_or(Failure::Stale)?;
-    let listed = number(file)
-        .and_then(|at| snapshot.files.get(usize::try_from(at).ok()?))
-        .ok_or(Failure::Stale)?;
+    let chosen = Chosen::new(shared, id, opened, list, file)?;
+    let versions = chosen.read(shared, id, opened, deadline, |repository, base, entry| {
+        repository.read(base, &entry.path, entry.old_path.as_ref())
+    })?;
+    Ok(versions_json(&versions))
+}
 
-    let found = Found::new(shared, id, opened, deadline)?;
-    let same = || listed.stamp == Some(Stamp::of(&found.facts.root, &listed.entry));
-    if !same() {
-        return Err(Failure::Stale);
-    }
-    let base = match found.repository.resolve(&snapshot.comparison) {
-        Ok(base) if base.commit() == snapshot.base.commit() => base,
-        Ok(_) | Err(Error::UnknownTarget | Error::NoCommits | Error::UnrelatedHistories) => {
-            return Err(Failure::Stale);
-        }
-        Err(error) => return Err(error.into()),
+/// One side of a picture as it is. Whatever is not a picture, by its name and
+/// by how it begins, is not there.
+fn bytes(
+    shared: &Shared,
+    id: FolderId,
+    opened: &Opened,
+    list: &str,
+    file: &str,
+    side: Side,
+    deadline: Instant,
+) -> Result<Response, Failure> {
+    let none = || Response::empty(Status::NotFound);
+    let chosen = Chosen::new(shared, id, opened, list, file)?;
+    let entry = chosen.entry();
+    let path = match side {
+        Side::Old => entry.old_path.as_ref().unwrap_or(&entry.path),
+        Side::New => &entry.path,
     };
-    let entry = &listed.entry;
-    let versions = found
-        .repository
-        .read(&base, &entry.path, entry.old_path.as_ref());
-    found.still()?;
-    if !same() {
-        return Err(Failure::Stale);
+    let Some(image) = Image::named(path.as_bytes()) else {
+        return Ok(none());
+    };
+    let (old, new) = chosen.read(shared, id, opened, deadline, |repository, base, entry| {
+        repository.read_content(base, &entry.path, entry.old_path.as_ref())
+    })?;
+    let content = match side {
+        Side::Old => old,
+        Side::New => new,
+    };
+    match content {
+        Content::File(bytes) if image.begins(&bytes) => {
+            Ok(Response::file(image.content_type(), bytes))
+        }
+        Content::Other(Version::TooLarge { .. }) => Err(Failure::TooLarge),
+        _ => Ok(none()),
     }
-    Ok(versions_json(&versions?))
 }
 
 /// A number written in digits only.
@@ -672,7 +756,9 @@ fn version_json(json: &mut String, version: &Version) {
             "{{\"type\":\"text\",\"text\":{}}}",
             Text(text.as_bytes())
         ),
-        Version::NotUtf8(_) => write!(json, "{{\"type\":\"not_utf8\"}}"),
+        Version::NotUtf8(bytes) => {
+            write!(json, "{{\"type\":\"not_utf8\",\"size\":{}}}", bytes.len())
+        }
         Version::Binary { size } => write!(json, "{{\"type\":\"binary\",\"size\":{size}}}"),
         Version::TooLarge { size, limit } => write!(
             json,

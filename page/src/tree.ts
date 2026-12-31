@@ -29,6 +29,8 @@ export type Shown = {
   focus(): void;
   /** Chooses the next or previous changed file; false when there is none. */
   step(direction: Direction): boolean;
+  /** Chooses the file with this number in the shown list. */
+  open(number: number): void;
 };
 
 export function setUpTree(
@@ -38,13 +40,15 @@ export function setUpTree(
   changesOnly: boolean,
   chose: (chosen: Chosen | null, empty: string) => void,
   stepsChanged: (previous: boolean, next: boolean) => void,
+  /** The file to choose in the first list, from before a reload. */
+  first: { path: string; deleted: boolean } | null,
 ): Shown {
   let tree: FileTree | null = null;
   let built: Tree | null = null;
   let list: List | null = null;
   let chosenPath: string | null = null;
   // The chosen file by its repository path, which outlasts a list.
-  let wanted: { path: string; deleted: boolean } | null = null;
+  let wanted = first;
   let filter = "";
   // True while the page itself moves the selection about.
   let redrawing = false;
@@ -83,6 +87,7 @@ export function setUpTree(
         snapshot: (list as List).snapshot,
         number,
         entry,
+        files: (list as List).files,
         at: changed.indexOf(number),
         changed: changed.length,
         previous: beside(path, -1) !== null,
@@ -295,6 +300,12 @@ export function setUpTree(
       choose(path);
       select();
       return true;
+    },
+    open(number) {
+      const path = built?.paths[number];
+      if (path === undefined || path === chosenPath) return;
+      choose(path);
+      select();
     },
     focus() {
       if (container.hidden) return;

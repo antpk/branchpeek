@@ -101,6 +101,44 @@ export async function getVersions(
   return understood(() => parseVersions(answer));
 }
 
+/**
+ * Why the picture at `route` did not load. Throws when it is not a matter of
+ * that picture.
+ */
+export async function whyNoPicture(
+  route: string,
+  signal: AbortSignal,
+): Promise<"broken" | "too_large" | "busy"> {
+  const limit = AbortSignal.timeout(ANSWER_TIME);
+  const lost = () => {
+    if (signal.aborted) return new Failure("aborted", "");
+    return limit.aborted
+      ? new Failure("slow", SLOW)
+      : new Failure("unreachable", STOPPED);
+  };
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetch(route, {
+      signal: AbortSignal.any([signal, limit]),
+    });
+    // The bytes came, or there is no picture there.
+    if (response.ok || response.status === 404) {
+      await response.body?.cancel();
+      return "broken";
+    }
+    body = await response.json();
+  } catch {
+    throw lost();
+  }
+  if ((body as { error?: unknown } | null)?.error === "too_large") {
+    return "too_large";
+  }
+  const error = understood(() => parseError(body));
+  if (error.error === "busy") return "busy";
+  throw new Failure(error.error, error.message);
+}
+
 export function failureOf(error: unknown): Failure {
   return error instanceof Failure
     ? error

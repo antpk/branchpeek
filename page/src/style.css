@@ -187,6 +187,23 @@ fieldset {
   border-radius: 4px 0 0 4px;
 }
 
+.file-tools .group.pair {
+  gap: 0;
+}
+
+.file-tools .group.pair button {
+  border-radius: 0;
+}
+
+.file-tools .group.pair button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.file-tools .group.pair button:last-child {
+  border-radius: 0 4px 4px 0;
+  border-left: 0;
+}
+
 /* The target is part of the branch button. */
 #mode-branch {
   border-left: 0;
@@ -448,6 +465,20 @@ main.panel-hidden {
   .file-tools .group > span[aria-hidden] {
     display: none;
   }
+
+  /* So that Old and New and the view's select stay on one row: less room
+     between, and without the change buttons, which Rendered turns off. */
+  .file-tools {
+    column-gap: 0.25rem;
+  }
+
+  .file-tools .group.pair button {
+    padding: 0 0.4rem;
+  }
+
+  .file-tools .group:has(> #previous-change[aria-disabled="true"]) {
+    display: none;
+  }
 }
 
 button[aria-disabled="true"] {
@@ -479,8 +510,323 @@ button[aria-disabled="true"] {
   background: light-dark(#ffffff, #0a0a0a);
 }
 
-/* The same gutter for both, so that the headings stand over the columns. */
+/* A container, so that a picture can be fitted to its height. */
+#rendered {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: light-dark(#ffffff, #0a0a0a);
+}
+
+#rendered.columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rendered-side {
+  min-width: 0;
+  padding: 0.75rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.columns .rendered-side + .rendered-side {
+  border-left: 1px solid var(--line);
+}
+
+.rendered-side p {
+  margin: 0;
+}
+
+.picture img {
+  max-width: 100%;
+  max-height: max(8rem, calc(100cqh - 4rem));
+  vertical-align: top;
+  /* Squares, which show where a picture lets through. */
+  background-color: light-dark(#ffffff, #3f3f46);
+  background-image: conic-gradient(
+    light-dark(#d4d4d8, #52525b) 25%,
+    transparent 0 50%,
+    light-dark(#d4d4d8, #52525b) 0 75%,
+    transparent 0
+  );
+  background-size: 16px 16px;
+}
+
+/* With no size of its own, it takes the room there is. */
+.picture img.unsized {
+  width: 100%;
+  height: max(8rem, calc(100cqh - 4rem));
+  object-fit: contain;
+}
+
+.picture-facts {
+  padding-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* A table's side is as high as the area, and its sheet scrolls in it. */
+.rendered-side:has(.sheet) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100cqh;
+  padding: 0;
+  text-align: left;
+}
+
+.rendered-side:has(.sheet) p {
+  padding: 0.5rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sheet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Not collapsed borders: those would not stay with a sticky header. */
+.sheet table {
+  width: max-content;
+  border-spacing: 0;
+}
+
+.sheet :is(th, td) {
+  max-width: 24rem;
+  padding: 0.2rem 0.6rem;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sheet th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+}
+
+/* A document reads as on GitHub. */
+.markdown {
+  text-align: left;
+  max-width: 60rem;
+  margin: 0 auto;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown :is(p, ul, ol, blockquote, pre, table, .md-html) {
+  margin: 0 0 1rem;
+}
+
+.markdown li > :is(ul, ol, p) {
+  margin: 0.25rem 0;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  max-width: none;
+  margin: 1.5rem 0 1rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+}
+
+.markdown h1 {
+  font-size: 2em;
+}
+
+.markdown h2 {
+  font-size: 1.5em;
+}
+
+.markdown :is(h1, h2) {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line);
+}
+
+.markdown h3 {
+  font-size: 1.25em;
+}
+
+.markdown :is(h4, h5) {
+  font-size: 1em;
+}
+
+.markdown h6 {
+  font-size: 0.875em;
+  color: var(--muted);
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 2em;
+}
+
+.markdown li.md-task {
+  list-style: none;
+}
+
+.markdown li.md-task input {
+  margin: 0 0.4em 0 -1.4em;
+}
+
+.markdown blockquote {
+  padding: 0 1em;
+  border-left: 0.25em solid var(--line);
+  color: var(--muted);
+}
+
+.markdown hr {
+  height: 0.25em;
+  margin: 1.5rem 0;
+  border: 0;
+  background: var(--line);
+}
+
+.markdown :is(code, pre, .md-html) {
+  font-family: ui-monospace, monospace;
+  font-size: 0.875em;
+}
+
+.markdown :not(pre) > code {
+  padding: 0.2em 0.4em;
+  border-radius: 6px;
+  background: var(--soft);
+}
+
+.markdown pre {
+  overflow: auto;
+  padding: 1rem;
+  border-radius: 6px;
+  background: var(--soft);
+  overflow-wrap: normal;
+  line-height: 1.45;
+}
+
+.markdown pre code {
+  font-size: 1em;
+}
+
+.markdown pre span {
+  color: light-dark(var(--shiki-light), var(--shiki-dark));
+}
+
+.markdown .md-html {
+  white-space: pre-wrap;
+}
+
+.markdown div.md-table {
+  overflow: auto;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.markdown :is(th, td) {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.markdown .md-center {
+  text-align: center;
+}
+
+.markdown .md-right {
+  text-align: right;
+}
+
+.markdown tbody tr:nth-child(even) {
+  background: var(--soft);
+}
+
+.markdown a {
+  color: var(--accent);
+}
+
+.markdown a.md-file,
+.markdown a.md-anchor {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.markdown a.md-unlisted {
+  color: inherit;
+}
+
+.markdown img {
+  max-width: 100%;
+}
+
+.markdown .md-instead {
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  padding: 0 0.4em;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.markdown .md-cut {
+  color: var(--muted);
+}
+
+/* Its source, until a frame has drawn it. */
+.diagram {
+  position: relative;
+  overflow: hidden;
+  text-align: left;
+}
+
+.markdown .diagram {
+  margin: 0 0 1rem;
+}
+
+.diagram > pre {
+  overflow: auto;
+}
+
+.markdown .diagram > pre {
+  margin: 0;
+}
+
+.diagram-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.diagram iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+
+/* Laid out to be measured, but not seen and not in the way. */
+.diagram iframe.drawing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The same gutter for all, so that the headings stand over the columns. */
 #code,
+#rendered,
 #sides {
   scrollbar-gutter: stable;
 }

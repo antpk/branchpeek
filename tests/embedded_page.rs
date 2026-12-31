@@ -16,8 +16,11 @@ fn the_built_page_is_inside_the_program() {
         "index.html",
         "main.js",
         "open.js",
+        "lex-worker.js",
         "style.css",
         "notices.txt",
+        "diagram.html.gz",
+        "diagram.csp",
     ] {
         let path = format!("{}/page/dist/{name}", env!("CARGO_MANIFEST_DIR"));
         let file = fs::read(path).expect("read the built page; run `npm run build:page`");
