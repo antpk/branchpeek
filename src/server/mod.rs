@@ -279,6 +279,11 @@ fn respond(shared: &Shared, route: &Route) -> Response {
             crate::DIAGRAM_HTML_GZ,
             crate::DIAGRAM_CSP,
         )),
+        Route::Html => Some(Response::frame(
+            HTML,
+            crate::HTML_FRAME_GZ,
+            crate::HTML_FRAME_CSP,
+        )),
         Route::Opening => Some(Response::content(HTML, pages::opening())),
         Route::List => {
             // Taken first, so that the state is not held while the list is made.

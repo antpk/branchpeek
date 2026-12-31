@@ -13,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src", "diagram"]
+  "include": ["src", "diagram", "html"]
 }

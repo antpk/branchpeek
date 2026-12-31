@@ -1360,6 +1360,23 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
 
 #[test]
 fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    check_frame(
+        "/diagram",
+        branchpeek::DIAGRAM_HTML_GZ,
+        branchpeek::DIAGRAM_CSP,
+    );
+}
+
+#[test]
+fn the_html_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    check_frame(
+        "/html",
+        branchpeek::HTML_FRAME_GZ,
+        branchpeek::HTML_FRAME_CSP,
+    );
+}
+
+fn check_frame(route: &str, gzipped: &[u8], policy: &str) {
     let sandbox = Sandbox::new();
     let folder = sandbox.folder("drawn");
     let address = sandbox.open(&folder);
@@ -1369,21 +1386,17 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
         path: path.to_owned(),
     };
 
-    let (status, head, body) = raw(&at("/diagram"), "");
+    let (status, head, body) = raw(&at(route), "");
     assert_eq!(status, 200, "{head}");
     has(&head, "Content-Type: text/html; charset=utf-8");
     has(&head, "Content-Encoding: gzip");
-    has(
-        &head,
-        &format!("Content-Security-Policy: {}", branchpeek::DIAGRAM_CSP),
-    );
+    has(&head, &format!("Content-Security-Policy: {}", policy));
     has(&head, "X-Content-Type-Options: nosniff");
     has(&head, "Referrer-Policy: no-referrer");
     has(&head, "X-Frame-Options: SAMEORIGIN");
     assert_eq!(head.matches("Content-Security-Policy").count(), 1, "{head}");
     assert_eq!(head.matches("X-Frame-Options").count(), 1, "{head}");
-    assert_eq!(body, branchpeek::DIAGRAM_HTML_GZ);
-    let policy = branchpeek::DIAGRAM_CSP;
+    assert_eq!(body, gzipped);
     for part in [
         "default-src 'none'; script-src 'sha256-",
         "frame-ancestors 'self'",
@@ -1400,6 +1413,7 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
         "/style.css",
         "/licenses.txt",
         "/diagram/",
+        "/html/",
     ] {
         let (_, head, _) = raw(&at(path), "");
         has(&head, "X-Frame-Options: DENY");
@@ -1410,7 +1424,7 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
     // The request checks are those of any address without the key.
     let framed = |site: &str| {
         let request = format!(
-            "GET /diagram HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
+            "GET {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
              Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: iframe\r\n\r\n"
         );
         let mut stream = connect(port);

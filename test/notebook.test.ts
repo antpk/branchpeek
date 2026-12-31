@@ -158,7 +158,7 @@ test("files that are no notebook get a sentence", () => {
 });
 
 test("wrong shapes are skipped or said, never thrown", () => {
-  const odd = [null, 1, "x", [], {}, { toString: 1 }, ["a", 2]];
+  const odd: unknown[] = [null, 1, "x", [], {}, { toString: 1 }, ["a", 2]];
   for (const value of odd) {
     const made = read(
       book(
