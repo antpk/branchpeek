@@ -8,10 +8,11 @@ baseline_revision: 'a2ea1932fc8f59324b6431f6ff536eabfef1b129'
 route: full
 route_source: auto
 risk: medium
-review: ''
-review_source: ''
+review: none
+review_source: pinned
 lenses_ran: []
 review_loop_iteration: 0
+followup_review_recommended: false
 context: ['AGENTS.md', 'docs/plan.md']
 ---
 
@@ -84,6 +85,16 @@ context: ['AGENTS.md', 'docs/plan.md']
 - Files touched: `page/src/markdown-html.ts` (new), `test/markdown-html.test.ts` (new), this plan file. Nothing else; nothing imports the new module yet, so `page/dist` and Rust are untouched.
 - Verified per this run's brief: `npm test` (191 pass, 19 new, 0 fail), `npm run types`, `npm run lint` (exit 0; its 2 warnings and 1 info are pre-existing in `page/src/style.css`), and `node scripts/scan.ts` clean. The timing suite scans 8 hostile inputs of 512 KiB in about 190 ms together. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the whole plan and later items.
 - Matrix audit, rows in this item's scope: H4 -- close pieces carry their raw text and a lone `</div>` stands alone (the renderer decides stray closes, item 2); H5 -- raw-content and disallowed-name tests; H6 -- the attribute tests; H7 -- `javascript:` hrefs are returned as-is (classify runs in item 2); H8 -- the 512 KiB timing tests (`MAX_DEPTH`/`MAX_ELEMENTS` are the renderer's, item 2). All covering tests ran and passed. H1-H3 and S1-S4 belong to later items of this plan.
+
+## Auto Run Result
+
+Status: in-progress
+
+- Summary: item 1 of the 7 execution tasks is built, tested and committed as `ae99566` on `rendered-extras`; the plan stays `in-progress` for the remaining six tasks, and this run was briefed to do only the first one.
+- Files changed: `page/src/markdown-html.ts` (new, 353 lines: the pure linear `htmlTokens` tokenizer); `test/markdown-html.test.ts` (new, 466 lines, 19 tests); this plan file (task ticked, notes, result).
+- Review: none, no lenses launched, as the run's brief set.
+- Verification performed: `npm test` 191 pass / 0 fail (19 new); `npm run types` clean; `npm run lint` exit 0 (its 2 warnings and 1 info are pre-existing in `page/src/style.css`); `node scripts/scan.ts` clean; 8 hostile inputs of 512 KiB scanned together in about 190 ms. The plan's full `## Verification` (`npm run check`, browser tests) belongs to the page-wiring items and has not run.
+- Residual risks: the six remaining tasks (renderer wiring with open-element stack and stray-close handling, `picture`/`source` colour scheme, follow/lead messages, PDF sides linked, HTML sides linked, browser checks); the tokenizer is imported nowhere yet, so no behaviour changes ship with it; `MAX_DEPTH`/`MAX_ELEMENTS` and stray closes are decided by the renderer in item 2.
 
 ## Plan Change Log
 
