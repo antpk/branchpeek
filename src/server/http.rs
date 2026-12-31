@@ -260,6 +260,9 @@ pub struct Response {
     framing: &'static str,
     /// Whether the body is compressed with gzip.
     gzip: bool,
+    /// Given back when the response is dropped, so that what bounds how many
+    /// large bodies there are counts them until they are written.
+    pub held: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl Response {
@@ -273,6 +276,7 @@ impl Response {
             policy: PAGE_POLICY,
             framing: "DENY",
             gzip: false,
+            held: None,
         }
     }
 
@@ -310,7 +314,7 @@ impl Response {
         }
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    fn head(&self) -> Vec<u8> {
         let mut head = format!(
             "HTTP/1.1 {}\r\nContent-Security-Policy: {}\r\n{SECURITY_HEADERS}X-Frame-Options: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
             self.status.line(),
@@ -324,6 +328,11 @@ impl Response {
         if self.gzip {
             head += "Content-Encoding: gzip\r\n";
         }
+        // A framed document draws a file's own markup: no names of the hosts
+        // it mentions are looked up.
+        if self.framing == "SAMEORIGIN" {
+            head += "X-DNS-Prefetch-Control: off\r\n";
+        }
         if let Some(location) = &self.location {
             debug_assert!(!location.contains(['\r', '\n']));
             head += &format!("Location: {location}\r\n");
@@ -332,11 +341,12 @@ impl Response {
             head += "Allow: GET\r\n";
         }
         head += "\r\n";
-        let mut bytes = head.into_bytes();
-        bytes.extend_from_slice(&self.body);
-        bytes
+        head.into_bytes()
     }
 }
+
+/// The largest body that is copied to be written with its head.
+const WITH_HEAD: usize = 64 * 1024;
 
 /// Writes the response, within `time` in all.
 pub fn write_response(
@@ -345,16 +355,23 @@ pub fn write_response(
     time: Duration,
 ) -> io::Result<()> {
     let deadline = Instant::now() + time;
-    let bytes = response.bytes();
-    let mut rest = &bytes[..];
-    while !rest.is_empty() {
-        let left = remaining(deadline).ok_or(io::ErrorKind::TimedOut)?;
-        to.limit(left)?;
-        match to.write(rest) {
-            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => rest = &rest[n..],
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
+    let mut head = response.head();
+    // A small body goes with its head, in one write. A large one is not copied.
+    let mut body = &response.body[..];
+    if body.len() <= WITH_HEAD {
+        head.extend_from_slice(body);
+        body = &[];
+    }
+    for mut rest in [&head[..], body] {
+        while !rest.is_empty() {
+            let left = remaining(deadline).ok_or(io::ErrorKind::TimedOut)?;
+            to.limit(left)?;
+            match to.write(rest) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => rest = &rest[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
         }
     }
     to.flush()
@@ -564,7 +581,9 @@ mod tests {
         close(server, TIME);
         let mut got = Vec::new();
         client.read_to_end(&mut got).unwrap();
-        assert_eq!(got, response.bytes());
+        let mut whole = response.head();
+        whole.extend_from_slice(&response.body);
+        assert_eq!(got, whole);
     }
 
     #[test]

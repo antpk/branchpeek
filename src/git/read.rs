@@ -57,7 +57,7 @@ pub enum Version {
 /// One side of a file with its content whole, binary or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// The bytes of a regular file, no more than [`MAX_FILE_BYTES`].
+    /// The bytes of a regular file, no more than the limit that was asked for.
     File(Vec<u8>),
     /// Anything else, or nothing.
     Other(Version),
@@ -117,19 +117,21 @@ impl Repository {
         path: &RepoPath,
         old_path: Option<&RepoPath>,
     ) -> Result<Versions, Error> {
-        let (old, new) = self.read_content(base, path, old_path)?;
+        let (old, new) = self.read_content(base, path, old_path, MAX_FILE_BYTES)?;
         Ok(Versions {
             old: old.version(),
             new: new.version(),
         })
     }
 
-    /// As [`Repository::read`], but keeping the bytes of both sides.
+    /// As [`Repository::read`], but keeping the bytes of both sides, each no
+    /// longer than `limit`.
     pub fn read_content(
         &self,
         base: &Base,
         path: &RepoPath,
         old_path: Option<&RepoPath>,
+        limit: u64,
     ) -> Result<(Content, Content), Error> {
         let git = self.working_git()?;
         let mut paths = Paths::new();
@@ -142,7 +144,7 @@ impl Repository {
         // A path in none of the three, such as an ignored file, is not read.
         let sources = paths.remove(path);
         let working = match &sources {
-            Some(sources) => self.working_side(&git, path, sources)?,
+            Some(sources) => self.working_side(&git, path, sources, limit)?,
             None => Working::Other(Version::Missing),
         };
 
@@ -160,7 +162,7 @@ impl Repository {
         };
         let old = match old_object {
             // Line endings follow the rules of the file it is compared with.
-            Some(object) => base_side(&git, path, &object, &working)?,
+            Some(object) => base_side(&git, path, &object, &working, limit)?,
             None => Content::Other(Version::Missing),
         };
         let new = match working {
@@ -181,6 +183,7 @@ impl Repository {
         git: &Git,
         path: &RepoPath,
         sources: &Sources,
+        limit: u64,
     ) -> Result<Working, Error> {
         if self.git_dirs()?.hold(path) {
             return Ok(Working::Other(Version::Missing));
@@ -189,7 +192,7 @@ impl Repository {
         let version = match mode {
             None => {
                 return match sources.index.as_ref().filter(|_| sources.skip_worktree) {
-                    Some(object) => stored(git, object).map(Working::Index),
+                    Some(object) => stored(git, object, limit).map(Working::Index),
                     None => Ok(Working::Other(Version::Missing)),
                 };
             }
@@ -210,14 +213,14 @@ impl Repository {
             }
             Some(_) => match self.open_regular(path, sources)? {
                 None => Version::Missing,
-                Some((_, size)) if size > MAX_FILE_BYTES => too_large(size),
+                Some((_, size)) if size > limit => too_large(size, limit),
                 Some((file, _)) => {
-                    let bytes = read_limited(file)?;
+                    let bytes = read_limited(file, limit)?;
                     let size = bytes.len() as u64;
-                    if size <= MAX_FILE_BYTES {
+                    if size <= limit {
                         return Ok(Working::File(bytes));
                     }
-                    too_large(size)
+                    too_large(size, limit)
                 }
             },
         };
@@ -273,18 +276,15 @@ impl Repository {
     }
 }
 
-/// At most one byte more than [`MAX_FILE_BYTES`], to show that a file grew.
-pub(super) fn read_limited(file: File) -> io::Result<Vec<u8>> {
+/// At most one byte more than `limit`, to show that a file grew.
+pub(super) fn read_limited(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let mut content = Vec::new();
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut content)?;
+    file.take(limit + 1).read_to_end(&mut content)?;
     Ok(content)
 }
 
-fn too_large(size: u64) -> Version {
-    Version::TooLarge {
-        size,
-        limit: MAX_FILE_BYTES,
-    }
+fn too_large(size: u64, limit: u64) -> Version {
+    Version::TooLarge { size, limit }
 }
 
 fn content(bytes: Vec<u8>) -> Version {
@@ -300,10 +300,10 @@ fn content(bytes: Vec<u8>) -> Version {
 }
 
 /// A file's bytes, unless they are more than may be shown.
-fn whole(bytes: Vec<u8>) -> Content {
+fn whole(bytes: Vec<u8>, limit: u64) -> Content {
     let size = bytes.len() as u64;
-    if size > MAX_FILE_BYTES {
-        Content::Other(too_large(size))
+    if size > limit {
+        Content::Other(too_large(size, limit))
     } else {
         Content::File(bytes)
     }
@@ -315,18 +315,19 @@ fn base_side(
     path: &RepoPath,
     object: &Object,
     working: &Working,
+    limit: u64,
 ) -> Result<Content, Error> {
     if matches!(object.mode, SUBMODULE | SYMLINK) || matches!(working, Working::Index(_)) {
-        return stored(git, object);
+        return stored(git, object, limit);
     }
     let size = blob_size(git, &object.id)?;
-    if size > MAX_FILE_BYTES {
-        return Ok(Content::Other(too_large(size)));
+    if size > limit {
+        return Ok(Content::Other(too_large(size, limit)));
     }
     let raw = blob(git, &object.id)?;
     // An unchanged file is the same on both sides, whatever the rules say.
     if matches!(working, Working::File(bytes) if *bytes == raw) {
-        return Ok(whole(raw));
+        return Ok(whole(raw, limit));
     }
     let mut option = OsString::from("--path=");
     option.push(OsStr::from_bytes(path.as_bytes()));
@@ -336,25 +337,25 @@ fn base_side(
         &option,
         OsStr::new(&object.id),
     ];
-    Ok(whole(git.run(&args)?.stdout))
+    Ok(whole(git.run(&args)?.stdout, limit))
 }
 
 /// What git recorded, unconverted.
-fn stored(git: &Git, object: &Object) -> Result<Content, Error> {
+fn stored(git: &Git, object: &Object, limit: u64) -> Result<Content, Error> {
     if object.mode == SUBMODULE {
         return Ok(Content::Other(Version::Submodule {
             commit: Some(object.id.clone()),
         }));
     }
     let size = blob_size(git, &object.id)?;
-    if size > MAX_FILE_BYTES {
-        return Ok(Content::Other(too_large(size)));
+    if size > limit {
+        return Ok(Content::Other(too_large(size, limit)));
     }
     let bytes = blob(git, &object.id)?;
     Ok(if object.mode == SYMLINK {
         Content::Other(Version::Symlink { target: bytes })
     } else {
-        whole(bytes)
+        whole(bytes, limit)
     })
 }
 

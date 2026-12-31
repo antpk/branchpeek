@@ -270,7 +270,7 @@ impl Repository {
         if size > MAX_FILE_BYTES {
             return None;
         }
-        let content = read_limited(file).ok()?;
+        let content = read_limited(file, MAX_FILE_BYTES).ok()?;
         (content.len() as u64 <= MAX_FILE_BYTES).then_some(content)
     }
 }

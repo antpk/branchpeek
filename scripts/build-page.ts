@@ -7,7 +7,9 @@ import { gzipSync } from "node:zlib";
 import { build, type Plugin } from "esbuild";
 import { LANGUAGES } from "../page/src/highlight.ts";
 import { diagramDocument } from "./diagram.ts";
+import { type Frame, htmlDocument } from "./frame.ts";
 import { notices } from "./notices.ts";
+import { pdfDocument } from "./pdf.ts";
 
 const root = join(import.meta.dirname, "..");
 const page = join(root, "page");
@@ -143,7 +145,38 @@ const diagram = await build({
   metafile: true,
   logLevel: "warning",
 });
-const outputs = [result, diagram].flatMap((built) =>
+// The HTML frame's script, in the same way.
+const html = await build({
+  absWorkingDir: root,
+  entryPoints: ["page/html/main.ts"],
+  outfile: "page/dist/html.js",
+  write: false,
+  bundle: true,
+  format: "iife",
+  target: "es2022",
+  minify: true,
+  legalComments: "none",
+  metafile: true,
+  logLevel: "warning",
+});
+// The PDF frame's script, with pdf.js and its decoders inside.
+const pdf = await build({
+  absWorkingDir: root,
+  entryPoints: ["page/pdf/main.ts"],
+  outfile: "page/dist/pdf.js",
+  write: false,
+  bundle: true,
+  format: "iife",
+  target: "es2022",
+  minify: true,
+  legalComments: "none",
+  loader: { ".wasm": "binary" },
+  // pdf.js uses it only to find files that the frame never asks it to.
+  define: { "import.meta.url": '""' },
+  metafile: true,
+  logLevel: "warning",
+});
+const outputs = [result, diagram, html, pdf].flatMap((built) =>
   Object.values(built.metafile.outputs),
 );
 // Whole files: nothing may be left for the page to fetch from elsewhere.
@@ -163,17 +196,27 @@ const inputs = [
       .map(([path]) => path),
   ),
 ];
-const script = diagram.outputFiles[0];
-if (!script || diagram.outputFiles.length !== 1) {
-  throw new Error("the diagram script must be one file");
+// Writes NAME.html.gz and NAME.csp.
+function writeFrame(
+  name: string,
+  outputs: { text: string }[],
+  make: (script: string) => Frame,
+): void {
+  const script = outputs[0];
+  if (!script || outputs.length !== 1) {
+    throw new Error(`the ${name} script must be one file`);
+  }
+  const frame = make(script.text);
+  // The same bytes for the same input: the header holds no time or name.
+  writeFileSync(
+    join(dist, `${name}.html.gz`),
+    gzipSync(frame.html, { level: 9 }),
+  );
+  writeFileSync(join(dist, `${name}.csp`), frame.policy);
 }
-const frame = diagramDocument(script.text);
-// The same bytes for the same input: the header holds no time or name.
-writeFileSync(
-  join(dist, "diagram.html.gz"),
-  gzipSync(frame.html, { level: 9 }),
-);
-writeFileSync(join(dist, "diagram.csp"), frame.policy);
+writeFrame("diagram", diagram.outputFiles, diagramDocument);
+writeFrame("html", html.outputFiles, htmlDocument);
+writeFrame("pdf", pdf.outputFiles, pdfDocument);
 writeFileSync(join(dist, "notices.txt"), await notices(root, inputs));
 copyFileSync(join(page, "index.html"), join(dist, "index.html"));
 copyFileSync(join(page, "src/style.css"), join(dist, "style.css"));

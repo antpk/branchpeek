@@ -61,3 +61,15 @@
 - source_plan: `_bmad-output/plan-rendered-documents.md`
   summary: `server::state::tests::only_one_holds_the_lock` fails now and then.
   evidence: Seen twice in `npm run check` while building part 5; it passed on the next run. The test and its code are unchanged by part 5.
+- source_plan: `_bmad-output/plan-rendered-pages.md`
+  summary: HTML and PDF sides scroll each on its own, while Markdown and notebooks scroll together. Left for the owner to decide after trying it.
+  evidence: Each frame scrolls inside itself; the page does not link the two.
+- source_plan: `_bmad-output/plan-rendered-pages.md`
+  summary: A hostile SVG picture can still freeze the tab; drawing SVG in a sandboxed frame was measured in part 6 and not built.
+  evidence: A 1.1 KB nested `use` drawing stalled the page about 10 s both as `img` and inside the `/html` frame, in headless Chromium and in headless Firefox. Only Chromium with process isolation for sandboxed frames turned on kept the page responsive (0.02 s). Whether a desktop Chrome or T3 Code's browser does that by default was not checked. The same holds for a hostile HTML file in its frame; after a reload it shows as Code.
+- source_plan: `_bmad-output/plan-rendered-pages.md`
+  summary: The diagram frame has no visible edge, unlike the HTML, PDF and notebook frames.
+  evidence: Part 5's behaviour, and its browser test asserts the frame's height. Mermaid's text labels could be written to look like a message of the page.
+- source_plan: `_bmad-output/plan-rendered-pages.md`
+  summary: Text in a PDF that needs character maps or a missing standard font may not be drawn.
+  evidence: Left out to save 1.5 MB; the page says so above the pages where pdf.js reports it.

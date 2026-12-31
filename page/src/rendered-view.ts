@@ -13,7 +13,10 @@ import {
   sidesOf,
 } from "./rendered.ts";
 import { drawDiagram } from "./renderers/diagram.ts";
+import { drawHtml } from "./renderers/html.ts";
 import { drawMarkdown } from "./renderers/markdown.ts";
+import { drawNotebook } from "./renderers/notebook.ts";
+import { drawPdf } from "./renderers/pdf.ts";
 import { drawPicture } from "./renderers/picture.ts";
 import { drawTable } from "./renderers/table.ts";
 
@@ -47,6 +50,9 @@ const RENDERERS: Record<Kind, Renderer> = {
   table: drawTable,
   markdown: drawMarkdown,
   diagram: drawDiagram,
+  html: drawHtml,
+  pdf: drawPdf,
+  notebook: drawNotebook,
 };
 
 export type Drawing = {

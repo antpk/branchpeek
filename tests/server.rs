@@ -1360,6 +1360,28 @@ fn requests_from_elsewhere_and_broken_ones_are_refused() {
 
 #[test]
 fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    check_frame(
+        "/diagram",
+        branchpeek::DIAGRAM_HTML_GZ,
+        branchpeek::DIAGRAM_CSP,
+    );
+}
+
+#[test]
+fn the_html_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    check_frame(
+        "/html",
+        branchpeek::HTML_FRAME_GZ,
+        branchpeek::HTML_FRAME_CSP,
+    );
+}
+
+#[test]
+fn the_pdf_frame_has_its_own_policy_and_only_it_may_be_framed() {
+    check_frame("/pdf", branchpeek::PDF_FRAME_GZ, branchpeek::PDF_FRAME_CSP);
+}
+
+fn check_frame(route: &str, gzipped: &[u8], policy: &str) {
     let sandbox = Sandbox::new();
     let folder = sandbox.folder("drawn");
     let address = sandbox.open(&folder);
@@ -1369,21 +1391,18 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
         path: path.to_owned(),
     };
 
-    let (status, head, body) = raw(&at("/diagram"), "");
+    let (status, head, body) = raw(&at(route), "");
     assert_eq!(status, 200, "{head}");
     has(&head, "Content-Type: text/html; charset=utf-8");
     has(&head, "Content-Encoding: gzip");
-    has(
-        &head,
-        &format!("Content-Security-Policy: {}", branchpeek::DIAGRAM_CSP),
-    );
+    has(&head, &format!("Content-Security-Policy: {}", policy));
     has(&head, "X-Content-Type-Options: nosniff");
     has(&head, "Referrer-Policy: no-referrer");
     has(&head, "X-Frame-Options: SAMEORIGIN");
+    has(&head, "X-DNS-Prefetch-Control: off");
     assert_eq!(head.matches("Content-Security-Policy").count(), 1, "{head}");
     assert_eq!(head.matches("X-Frame-Options").count(), 1, "{head}");
-    assert_eq!(body, branchpeek::DIAGRAM_HTML_GZ);
-    let policy = branchpeek::DIAGRAM_CSP;
+    assert_eq!(body, gzipped);
     for part in [
         "default-src 'none'; script-src 'sha256-",
         "frame-ancestors 'self'",
@@ -1400,6 +1419,8 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
         "/style.css",
         "/licenses.txt",
         "/diagram/",
+        "/html/",
+        "/pdf/",
     ] {
         let (_, head, _) = raw(&at(path), "");
         has(&head, "X-Frame-Options: DENY");
@@ -1410,7 +1431,7 @@ fn the_diagram_frame_has_its_own_policy_and_only_it_may_be_framed() {
     // The request checks are those of any address without the key.
     let framed = |site: &str| {
         let request = format!(
-            "GET /diagram HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
+            "GET {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: {site}\r\n\
              Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: iframe\r\n\r\n"
         );
         let mut stream = connect(port);
@@ -1954,4 +1975,77 @@ fn a_picture_too_large_to_show_sends_no_bytes() {
         "image/png",
         &large,
     );
+}
+
+#[test]
+fn the_bytes_of_fonts_and_pdfs_are_sent_under_the_files_policy() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("assets");
+    let write = |name: &str, content: &[u8]| fs::write(folder.join(name), content).unwrap();
+    write("a.woff", b"wOFFmade up");
+    write("b.woff2", b"wOF2made up");
+    write("c.ttf", b"\0\x01\0\0made up");
+    write("d.otf", b"OTTOmade up");
+    write("e.pdf", b"%PDF-1.7\nmade up\n");
+    write("f.woff2", b"<script>1</script>");
+    write("g.pdf", b"<!doctype html>");
+    let address = sandbox.open(&folder);
+    let (number, _) = list(&address, "list");
+    for (at, kind, name) in [
+        (0, "font/woff", "a.woff"),
+        (1, "font/woff2", "b.woff2"),
+        (2, "font/ttf", "c.ttf"),
+        (3, "font/otf", "d.otf"),
+        (4, "application/pdf", "e.pdf"),
+    ] {
+        let content = fs::read(folder.join(name)).unwrap();
+        picture(
+            &address,
+            &format!("bytes/{number}/{at}/new"),
+            kind,
+            &content,
+        );
+    }
+    for at in [5, 6] {
+        no_picture(&address, &format!("bytes/{number}/{at}/new"));
+    }
+}
+
+#[test]
+fn only_a_pdf_may_be_larger_than_a_file_that_is_shown() {
+    const LIMIT: usize = 20 * 1024 * 1024;
+    let sandbox = Sandbox::new();
+    let folder = sandbox.folder("papers");
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.resize(LIMIT + 1, b'a');
+    fs::write(folder.join("large.pdf"), &pdf).unwrap();
+    let mut font = b"wOF2".to_vec();
+    font.resize(2 * 1024 * 1024 + 1, 0);
+    fs::write(folder.join("large.woff2"), &font).unwrap();
+    commit_all(&folder);
+    pdf.truncate(LIMIT);
+    fs::write(folder.join("large.pdf"), &pdf).unwrap();
+    let address = sandbox.open(&folder);
+    let (number, _) = list(&address, "list");
+    let at = |rest: &str| format!("bytes/{number}/{rest}");
+
+    refused(&address, &at("0/old"), 422, "too_large");
+    refused(&address, &at("1/new"), 422, "too_large");
+    // The text route keeps its limit.
+    assert!(file(&address, number, 0).contains("\"limit\":2097152"));
+
+    // Eight at once, with turns for two: the other six wait, and all are answered.
+    thread::scope(|scope| {
+        let asked: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| raw(&address, &at("0/new"))))
+            .collect();
+        for asked in asked {
+            let (status, head, body) = asked.join().unwrap();
+            assert_eq!(status, 200, "{head}");
+            has(&head, "Content-Type: application/pdf");
+            assert!(body == pdf, "{}", body.len());
+        }
+    });
+    // The turns came back.
+    assert_eq!(raw(&address, &at("0/new")).0, 200);
 }

@@ -28,7 +28,8 @@ import {
 import { languageFor } from "./highlight.ts";
 import type { Entry } from "./model.ts";
 import { loadPlace, savePlace } from "./panel.ts";
-import { type Place, renderKind, type Side } from "./rendered.ts";
+import { codeVersions, WHY_RENDERED } from "./pdf-rules.ts";
+import { type Place, renderKind, SCRIPTS_OFF, type Side } from "./rendered.ts";
 import { setUpRenderedView } from "./rendered-view.ts";
 import { THEMES } from "./setup.ts";
 import { type Headings, headings, type Labels, sideHeadings } from "./sides.ts";
@@ -215,8 +216,14 @@ export function setUpPane(
       ? leftNote()
       : null;
   const isHeld = (chosen: Chosen) => keyOf(chosen) === held;
+  const isPdf = (chosen: Chosen) => renderKind(chosen.entry.path) === "pdf";
+  // The PDFs for which Code was chosen. They open rendered whatever is
+  // remembered for the other files.
+  const asBinary = new Set<string>();
   /** Whether this file is to be shown rendered, if it can be. */
-  const wanted = (chosen: Chosen) => settings.rendered && !isHeld(chosen);
+  const wanted = (chosen: Chosen) =>
+    !isHeld(chosen) &&
+    (isPdf(chosen) ? !asBinary.has(keyOf(chosen)) : settings.rendered);
   const rendering = () =>
     current !== null &&
     wanted(current) &&
@@ -587,7 +594,13 @@ export function setUpPane(
         const top = place?.scroll ?? 0;
         surface(area);
         say("");
-        drawnNote = entry.conflicted ? CONFLICT : "";
+        drawnNote = [
+          entry.conflicted ? CONFLICT : "",
+          isPdf(chosen) && !settings.rendered ? WHY_RENDERED : "",
+          renderKind(entry.path) === "html" ? SCRIPTS_OFF : "",
+        ]
+          .filter((text) => text !== "")
+          .join(" ");
         note.textContent = drawnNote;
         rendered.show(made);
         drawnLabels = named;
@@ -602,7 +615,10 @@ export function setUpPane(
       }
       loading = false;
       actions.read();
-      const view = describeFile(entry, versions);
+      const view = describeFile(
+        entry,
+        isPdf(chosen) ? codeVersions(versions) : versions,
+      );
       // The same contents: leave the view, and its place, as they are.
       if (
         shown &&
@@ -695,8 +711,11 @@ export function setUpPane(
       (on ? asRendered : asCode).focus();
     }
     if (on && isHeld(chosen)) held = null;
-    settings.rendered = on;
-    actions.save();
+    if (!isPdf(chosen)) {
+      settings.rendered = on;
+      actions.save();
+    } else if (on) asBinary.delete(keyOf(chosen));
+    else asBinary.add(keyOf(chosen));
     // Nothing of the other view stays while this one is read.
     clear();
     say("");

@@ -795,6 +795,15 @@ button[aria-disabled="true"] {
   margin: 0 0 1rem;
 }
 
+.notebook pre {
+  margin: 0;
+  overflow: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: normal;
+}
+
 .diagram > pre {
   overflow: auto;
 }
@@ -822,6 +831,283 @@ button[aria-disabled="true"] {
   height: 100%;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Room before a frame is made, so that not all are near at once. */
+.nb-frame:not(:has(iframe)) {
+  min-height: 6rem;
+}
+
+/* Edged, so that an output cannot pass for the page. Outside the height, which
+   is that of what the frame holds. */
+.nb-frame iframe {
+  display: block;
+  width: calc(100% - 2px);
+  border: 1px solid var(--muted);
+}
+
+/* The frame fills its side and scrolls by itself, so nothing here does. */
+.html-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The edge: a page cannot pass for Branchpeek's own controls. */
+.sheet.html-sheet iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--muted);
+}
+
+/* An address that a page links to, in full, over the page. */
+.html-bar {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  max-height: 30%;
+  overflow: auto;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.html-bar:empty {
+  display: none;
+}
+
+.html-bar a {
+  color: var(--accent);
+}
+
+/* A PDF's frame fills its side, and scrolls there. */
+.sheet.pdf {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet.pdf iframe {
+  flex: 1;
+  min-height: 0;
+  margin: 0 0.25rem 0.25rem;
+  border: 1px solid var(--line);
+}
+
+/* A notebook: cells in order, each output under its code. */
+.notebook {
+  --bad: light-dark(#b3261e, #ff8a80);
+  max-width: 60rem;
+  margin: 0 auto;
+  text-align: left;
+}
+
+.nb-cell {
+  margin: 0 0 1.25rem;
+}
+
+.nb-cell > .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.rendered-side .notebook :is(.nb-prompt, .nb-mark, .nb-note, .nb-link) {
+  margin: 0.25rem 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.rendered-side .notebook .nb-prompt {
+  font-family: ui-monospace, monospace;
+}
+
+.rendered-side .notebook .nb-mark {
+  padding-left: 0.75rem;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.notebook .nb-source pre {
+  max-height: 40rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--soft);
+}
+
+.notebook .nb-source span {
+  color: light-dark(var(--shiki-light), var(--shiki-dark));
+}
+
+.nb-output {
+  margin-top: 0.5rem;
+}
+
+.notebook pre.nb-text {
+  max-height: 24rem;
+  padding: 0.25rem 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nb-bad {
+  padding: 0 0 0.25rem;
+  border-left: 3px solid var(--bad);
+  background: light-dark(#fdf0ef, #2a1615);
+}
+
+.nb-picture canvas {
+  max-width: 100%;
+  height: auto;
+  vertical-align: top;
+}
+
+.nb-link a {
+  color: var(--accent);
+}
+
+.ansi-bold {
+  font-weight: 700;
+}
+
+.ansi-black {
+  color: light-dark(#3f3f46, #a1a1aa);
+}
+
+.ansi-bg-black {
+  background: light-dark(#d4d4d8, #3f3f46);
+}
+
+.ansi-bright-black {
+  color: light-dark(#3f3f46, #a1a1aa);
+}
+
+.ansi-bg-bright-black {
+  background: light-dark(#d4d4d8, #3f3f46);
+}
+
+.ansi-red {
+  color: light-dark(#b3261e, #ff7b72);
+}
+
+.ansi-bg-red {
+  background: light-dark(#ffd5d2, #6e2420);
+}
+
+.ansi-bright-red {
+  color: light-dark(#b3261e, #ff7b72);
+}
+
+.ansi-bg-bright-red {
+  background: light-dark(#ffd5d2, #6e2420);
+}
+
+.ansi-green {
+  color: light-dark(#1a7f37, #56d364);
+}
+
+.ansi-bg-green {
+  background: light-dark(#c6efce, #1d5a2c);
+}
+
+.ansi-bright-green {
+  color: light-dark(#1a7f37, #56d364);
+}
+
+.ansi-bg-bright-green {
+  background: light-dark(#c6efce, #1d5a2c);
+}
+
+.ansi-yellow {
+  color: light-dark(#7d5e00, #e3b341);
+}
+
+.ansi-bg-yellow {
+  background: light-dark(#ffefb0, #66500c);
+}
+
+.ansi-bright-yellow {
+  color: light-dark(#7d5e00, #e3b341);
+}
+
+.ansi-bg-bright-yellow {
+  background: light-dark(#ffefb0, #66500c);
+}
+
+.ansi-blue {
+  color: light-dark(#0a58ca, #79b8ff);
+}
+
+.ansi-bg-blue {
+  background: light-dark(#cfe2ff, #1f4272);
+}
+
+.ansi-bright-blue {
+  color: light-dark(#0a58ca, #79b8ff);
+}
+
+.ansi-bg-bright-blue {
+  background: light-dark(#cfe2ff, #1f4272);
+}
+
+.ansi-magenta {
+  color: light-dark(#8e2c9e, #d2a8ff);
+}
+
+.ansi-bg-magenta {
+  background: light-dark(#f1d6f7, #5a2a66);
+}
+
+.ansi-bright-magenta {
+  color: light-dark(#8e2c9e, #d2a8ff);
+}
+
+.ansi-bg-bright-magenta {
+  background: light-dark(#f1d6f7, #5a2a66);
+}
+
+.ansi-cyan {
+  color: light-dark(#0b7285, #56d4dd);
+}
+
+.ansi-bg-cyan {
+  background: light-dark(#c5eef3, #16545c);
+}
+
+.ansi-bright-cyan {
+  color: light-dark(#0b7285, #56d4dd);
+}
+
+.ansi-bg-bright-cyan {
+  background: light-dark(#c5eef3, #16545c);
+}
+
+.ansi-white {
+  color: light-dark(#6e6e76, #e4e4e7);
+}
+
+.ansi-bg-white {
+  background: light-dark(#ececef, #55555c);
+}
+
+.ansi-bright-white {
+  color: light-dark(#6e6e76, #e4e4e7);
+}
+
+.ansi-bg-bright-white {
+  background: light-dark(#ececef, #55555c);
+}
+
+/* A background is a tint, on which a grey word would be lost. */
+[class*="ansi-bg-"]:is(
+  .ansi-black,
+  .ansi-bright-black,
+  .ansi-white,
+  .ansi-bright-white
+) {
+  color: CanvasText;
 }
 
 /* The same gutter for all, so that the headings stand over the columns. */

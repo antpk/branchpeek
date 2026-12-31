@@ -1,5 +1,6 @@
 //! A folder's data as JSON: the facts of its repository, the list of its files
-//! and the two versions of one of them. And the bytes of one side of a picture.
+//! and the two versions of one of them. And the bytes of one side of a picture,
+//! a font or a PDF.
 //!
 //! The page never names a path. It asks for a file by the number of a list the
 //! server keeps and the file's position in it, and gets `stale` if the working
@@ -19,12 +20,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::Shared;
 use super::entrance::FolderId;
 use super::http::{Response, Status};
-use super::image::Image;
+use super::image::Served;
 use super::pages::{Data, Side};
 use super::state::{Identity, Marks, Opened};
 use crate::git::{
-    Base, Comparison, Content, Entry, Error, Facts, Head, Kind, Operation, Repository, State,
-    Version, Versions, identify,
+    Base, Comparison, Content, Entry, Error, Facts, Head, Kind, MAX_FILE_BYTES, Operation,
+    Repository, State, Version, Versions, identify,
 };
 
 const JSON: &str = "application/json";
@@ -131,6 +132,8 @@ impl From<Error> for Failure {
 /// What the requests share.
 pub(super) struct Api {
     gate: Gate,
+    /// How many large bodies there are at once, from reading to writing.
+    large: Arc<Gate>,
     snapshots: Mutex<Snapshots>,
 }
 
@@ -142,6 +145,7 @@ impl Default for Api {
             .map_or(0, |time| time.as_millis() as u64);
         Self {
             gate: Gate::default(),
+            large: Arc::default(),
             snapshots: Mutex::new(Snapshots {
                 next: start,
                 kept: VecDeque::new(),
@@ -182,13 +186,32 @@ impl Gate {
         counts.0 += 1;
         Some(Turn(self))
     }
+
+    fn leave(&self) {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner).0 -= 1;
+        self.freed.notify_one();
+    }
+}
+
+impl Turn<'_> {
+    /// The same turn, for something that outlives the request's own work.
+    fn held(self, gate: &Arc<Gate>) -> Held {
+        std::mem::forget(self);
+        Held(Arc::clone(gate))
+    }
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        let gate = self.0;
-        gate.counts.lock().unwrap_or_else(PoisonError::into_inner).0 -= 1;
-        gate.freed.notify_one();
+        self.0.leave();
+    }
+}
+
+struct Held(Arc<Gate>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.leave();
     }
 }
 
@@ -292,6 +315,20 @@ fn answer(shared: &Shared, id: Option<FolderId>, data: &Data) -> Result<Response
     let (id, opened) = id
         .and_then(|id| Some((id, shared.lock().folders.opened(id)?)))
         .ok_or(Failure::NotOpen)?;
+    // Taken before the turn, so that one who waits for it holds up nothing.
+    let held = match *data {
+        Data::Bytes(list, file, side) => {
+            let chosen = Chosen::new(shared, id, &opened, list, file)?;
+            let kind = Served::named(chosen.path(side));
+            if kind.is_some_and(|kind| kind.limit() > MAX_FILE_BYTES) {
+                let large = &shared.api.large;
+                Some(large.enter(WAIT_TIME).ok_or(Failure::Busy)?.held(large))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     let _turn = shared.api.gate.enter(WAIT_TIME).ok_or(Failure::Busy)?;
     let deadline = Instant::now() + GIT_TIME;
     let body = match *data {
@@ -304,7 +341,9 @@ fn answer(shared: &Shared, id: Option<FolderId>, data: &Data) -> Result<Response
         Data::List(target) => list(shared, id, &opened, target, deadline)?,
         Data::File(list, file) => self::file(shared, id, &opened, list, file, deadline)?,
         Data::Bytes(list, file, side) => {
-            return bytes(shared, id, &opened, list, file, side, deadline);
+            let mut response = bytes(shared, id, &opened, list, file, side, deadline)?;
+            response.held = held.map(|held| Box::new(held) as _);
+            return Ok(response);
         }
     };
     Ok(Response::content(JSON, body))
@@ -495,6 +534,15 @@ impl Chosen {
         &self.snapshot.files[self.at].entry
     }
 
+    fn path(&self, side: Side) -> &[u8] {
+        let entry = self.entry();
+        let path = match side {
+            Side::Old => entry.old_path.as_ref().unwrap_or(&entry.path),
+            Side::New => &entry.path,
+        };
+        path.as_bytes()
+    }
+
     /// Reads the file with `read`, and answers `stale` if the working file or
     /// the base has moved since the list was made.
     fn read<T>(
@@ -542,8 +590,8 @@ fn file(
     Ok(versions_json(&versions))
 }
 
-/// One side of a picture as it is. Whatever is not a picture, by its name and
-/// by how it begins, is not there.
+/// One side of a picture, a font or a PDF as it is. Whatever is none of these,
+/// by its name and by how it begins, is not there.
 fn bytes(
     shared: &Shared,
     id: FolderId,
@@ -555,24 +603,20 @@ fn bytes(
 ) -> Result<Response, Failure> {
     let none = || Response::empty(Status::NotFound);
     let chosen = Chosen::new(shared, id, opened, list, file)?;
-    let entry = chosen.entry();
-    let path = match side {
-        Side::Old => entry.old_path.as_ref().unwrap_or(&entry.path),
-        Side::New => &entry.path,
-    };
-    let Some(image) = Image::named(path.as_bytes()) else {
+    let Some(kind) = Served::named(chosen.path(side)) else {
         return Ok(none());
     };
     let (old, new) = chosen.read(shared, id, opened, deadline, |repository, base, entry| {
-        repository.read_content(base, &entry.path, entry.old_path.as_ref())
+        let old = entry.old_path.as_ref();
+        repository.read_content(base, &entry.path, old, kind.limit())
     })?;
     let content = match side {
         Side::Old => old,
         Side::New => new,
     };
     match content {
-        Content::File(bytes) if image.begins(&bytes) => {
-            Ok(Response::file(image.content_type(), bytes))
+        Content::File(bytes) if kind.begins(&bytes) => {
+            Ok(Response::file(kind.content_type(), bytes))
         }
         Content::Other(Version::TooLarge { .. }) => Err(Failure::TooLarge),
         _ => Ok(none()),
@@ -785,6 +829,17 @@ mod tests {
 
     use super::*;
     use crate::git::{Branch, RepoPath};
+
+    #[test]
+    fn a_held_turn_counts_until_it_is_dropped() {
+        let gate = Arc::new(Gate::default());
+        let none = Duration::ZERO;
+        let held = gate.enter(none).unwrap().held(&gate);
+        let _second = gate.enter(none).unwrap();
+        assert!(gate.enter(none).is_none());
+        drop(held);
+        assert!(gate.enter(none).is_some());
+    }
 
     #[test]
     fn strings_are_escaped() {

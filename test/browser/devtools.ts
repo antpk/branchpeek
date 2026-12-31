@@ -20,6 +20,14 @@ export type Seen = {
    * content security policy stopped it before it was sent.
    */
   requests: { url: string; refused: boolean }[];
+  /** Every answer's address, status and headers, their names in lower case. */
+  responses: {
+    url: string;
+    status: number;
+    headers: Record<string, string>;
+  }[];
+  /** Addresses of workers' scripts that were started. */
+  workers: string[];
   /** Console errors, uncaught exceptions and the browser's own errors. */
   errors: { text: string; url: string }[];
   /** What scripts said or asked: `console.log`, `alert` and the like. */
@@ -117,7 +125,21 @@ export type Page = {
   screenshot(): Promise<Buffer>;
 };
 
-export type Browser = { page: Page; seen: Seen; close(): Promise<void> };
+/** The document of one frame inside the page, in this process or another. */
+export type Frame = {
+  /** Brings the frame into view, and says where in the window it is. */
+  reveal(): Promise<{ x: number; y: number }>;
+  /** The value of a JavaScript expression in the frame. */
+  evaluate(expression: string): Promise<Answer>;
+};
+
+export type Browser = {
+  page: Page;
+  seen: Seen;
+  /** The frames that are up now. */
+  frames(): Frame[];
+  close(): Promise<void>;
+};
 
 async function launch(binary: string, args: string[]) {
   const profile = await mkdtemp(join(tmpdir(), "bp-browser-"));
@@ -197,7 +219,24 @@ export async function startBrowser(
     throw new Error(`the browser did not start:\n${started.failed}`);
   }
 
-  const seen: Seen = { requests: [], errors: [], said: [], popups: [] };
+  const seen: Seen = {
+    requests: [],
+    responses: [],
+    workers: [],
+    errors: [],
+    said: [],
+    popups: [],
+  };
+  // Each frame's script context: its session, its number there and its frame.
+  const contexts = new Map<
+    string,
+    { session: string; contextId: number; frameId: string }
+  >();
+  const forget = (session: string) => {
+    for (const [name, context] of contexts) {
+      if (context.session === session) contexts.delete(name);
+    }
+  };
   const pages: string[] = [];
   let loads = 0;
   let crashes = 0;
@@ -226,7 +265,34 @@ export async function startBrowser(
     if (method === "Target.attachedToTarget") {
       const { sessionId, targetInfo } = params;
       if (targetInfo.type === "page") pages.push(sessionId);
+      if (targetInfo.type.endsWith("worker")) seen.workers.push(targetInfo.url);
       void watch(sessionId, targetInfo.type);
+    } else if (method === "Target.detachedFromTarget") {
+      forget(params.sessionId);
+    } else if (method === "Runtime.executionContextCreated") {
+      const { id, auxData } = params.context;
+      if (auxData?.isDefault) {
+        contexts.set(`${session} ${id}`, {
+          session: session as string,
+          contextId: id,
+          frameId: auxData.frameId,
+        });
+      }
+    } else if (method === "Runtime.executionContextDestroyed") {
+      contexts.delete(`${session} ${params.executionContextId}`);
+    } else if (method === "Runtime.executionContextsCleared") {
+      forget(session as string);
+    } else if (method === "Network.responseReceived") {
+      const { url, status, headers } = params.response;
+      seen.responses.push({
+        url,
+        status,
+        headers: Object.fromEntries(
+          Object.entries(headers as Record<string, string>).map(
+            ([name, value]) => [name.toLowerCase(), value],
+          ),
+        ),
+      });
     } else if (method === "Target.targetCreated") {
       const { type, openerId, url } = params.targetInfo;
       if (type === "page" && openerId) seen.popups.push(url);
@@ -298,12 +364,16 @@ export async function startBrowser(
   // Says when the page's process ends.
   await send("Inspector.enable");
 
-  const evaluate = async (expression: string) => {
-    const { result, exceptionDetails } = await send("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
+  const evaluateIn = async (
+    session: string,
+    expression: string,
+    contextId?: number,
+  ) => {
+    const { result, exceptionDetails } = await connection.send(
+      "Runtime.evaluate",
+      { expression, contextId, returnByValue: true, awaitPromise: true },
+      session,
+    );
     if (exceptionDetails) {
       throw new Error(
         `in the page: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`,
@@ -311,6 +381,7 @@ export async function startBrowser(
     }
     return result.value;
   };
+  const evaluate = (expression: string) => evaluateIn(main, expression);
   const load = async (method: string, params?: object) => {
     const before = loads;
     const { errorText } = (await send(method, params)) ?? {};
@@ -373,5 +444,21 @@ export async function startBrowser(
       return Buffer.from(data, "base64");
     },
   };
-  return { page, seen, close };
+  const { frameTree } = await send("Page.getFrameTree");
+  const frames = () =>
+    [...contexts.values()]
+      .filter(({ frameId }) => frameId !== frameTree.frame.id)
+      .map(({ session, contextId, frameId }) => ({
+        evaluate: (expression: string) =>
+          evaluateIn(session, expression, contextId),
+        async reveal() {
+          const { backendNodeId } = await send("DOM.getFrameOwner", {
+            frameId,
+          });
+          await send("DOM.scrollIntoViewIfNeeded", { backendNodeId });
+          const { model } = await send("DOM.getBoxModel", { backendNodeId });
+          return { x: model.content[0], y: model.content[1] };
+        },
+      }));
+  return { page, seen, frames, close };
 }

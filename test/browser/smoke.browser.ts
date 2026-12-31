@@ -1,52 +1,26 @@
 // The built program in a real browser, on a made-up repository: the page works,
 // and nothing from a reviewed file runs or is fetched from anywhere else.
 // Run with `npm run test:browser`, after `cargo build --release`.
-//
-// The program's addresses hold its key: nothing here may print one, so every
-// failure is reported through `redact`.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { crc32, deflateSync } from "node:zlib";
 import { TOO_MUCH } from "../../page/src/markdown-rules.ts";
-import { ensureBrowser } from "../../scripts/browser.ts";
-import { type Browser, startBrowser } from "./devtools.ts";
-
-const binary = resolve(
-  import.meta.dirname,
-  "../..",
-  process.env.CARGO_TARGET_DIR ?? "target",
-  "release/branchpeek",
-);
-
-/** A plain picture of one grey. */
-function png(width: number, height: number, grey: number): Buffer {
-  const chunk = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const made = Buffer.alloc(body.length + 8);
-    made.writeUInt32BE(data.length, 0);
-    body.copy(made, 4);
-    made.writeUInt32BE(crc32(body), body.length + 4);
-    return made;
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8; // bits for a grey dot
-  const rows = Buffer.alloc((width + 1) * height, grey);
-  for (let row = 0; row < height; row++) rows[row * (width + 1)] = 0;
-  return Buffer.concat([
-    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
+import type { Browser } from "./devtools.ts";
+import {
+  COMPONENT_STYLES,
+  check,
+  choose,
+  click,
+  controls,
+  type Expected,
+  inPage,
+  pause,
+  png,
+  REFUSED,
+  row,
+  rows,
+  type Sample,
+  withSample,
+} from "./harness.ts";
 
 const fence = "```";
 const mermaid = (...lines: string[]) =>
@@ -205,91 +179,30 @@ function hostile(trap: string): Record<string, string> {
   };
 }
 
-async function repository(root: string, trap: string): Promise<void> {
-  const git = (...args: string[]) =>
-    execFileSync("git", args, {
-      cwd: root,
-      stdio: "ignore",
-      env: {
-        PATH: process.env.PATH,
-        HOME: dirname(root),
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
-  const write = async (files: Record<string, string | Buffer>) => {
-    for (const [name, content] of Object.entries(files)) {
-      await writeFile(join(root, name), content);
-    }
+function sample(trap: string): Sample {
+  return {
+    before: {
+      "README.md": readme("first"),
+      "data.csv": table("pear,1"),
+      "picture.png": png(40, 40, 80),
+      "app.ts": "export const greeting = 'old made-up sample';\n",
+      "unchanged.txt": "Nothing happens here.\n",
+    },
+    after: {
+      "README.md": readme("second"),
+      "data.csv": table('plum,"=1+2"'),
+      "picture.png": png(60, 60, 160),
+      "app.ts": "export const greeting = 'new made-up sample';\n",
+      ...hostile(trap),
+      ...HEAVY,
+      // A picture, and nothing else that is drawn after the text.
+      "pictured.md": "# Pictured\n\n![made-up square](picture.png)\n",
+      "tall.mmd": TALL,
+      ...limits(),
+    },
   };
-  const commit = () => {
-    git("add", "-A");
-    git("commit", "-q", "-m", "Made-up sample");
-  };
-  await mkdir(root);
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", ["Test", "Person"].join(" "));
-  git("config", "user.email", ["tester", "example.com"].join("@"));
-  await write({
-    "README.md": readme("first"),
-    "data.csv": table("pear,1"),
-    "picture.png": png(40, 40, 80),
-    "app.ts": "export const greeting = 'old made-up sample';\n",
-    "unchanged.txt": "Nothing happens here.\n",
-  });
-  commit();
-  git("switch", "-q", "-c", "feature");
-  await write({
-    "README.md": readme("second"),
-    "data.csv": table('plum,"=1+2"'),
-    "picture.png": png(60, 60, 160),
-    "app.ts": "export const greeting = 'new made-up sample';\n",
-    ...hostile(trap),
-    ...HEAVY,
-    // A picture, and nothing else that is drawn after the text.
-    "pictured.md": "# Pictured\n\n![made-up square](picture.png)\n",
-    "tall.mmd": TALL,
-    ...limits(),
-  });
-  commit();
 }
 
-/** Every element that matches, in the page and in its shadow roots. */
-const DEEP = `const deep = (selector, root = document) => [
-  ...root.querySelectorAll(selector),
-  ...[...root.querySelectorAll('*')].flatMap((e) => e.shadowRoot ? deep(selector, e.shadowRoot) : []),
-];`;
-
-const inPage = (body: string) => `(() => { ${DEEP} ${body} })()`;
-
-const rows = inPage(
-  `return deep('[role="treeitem"]').map((e) => e.getAttribute('aria-label') ?? e.textContent.trim());`,
-);
-
-/** The middle of what an expression finds, brought into view. */
-const middle = (found: string) =>
-  inPage(`const e = ${found};
-    if (!e) return null;
-    e.scrollIntoView({ block: 'center' });
-    const r = e.getBoundingClientRect();
-    return r.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;`);
-
-async function click(browser: Browser, found: string, what: string) {
-  const at = await browser.page.waitFor(middle(found), what);
-  await browser.page.clickAt(at.x, at.y);
-}
-
-const row = (name: string) =>
-  `deep('[role="treeitem"]').find((e) => (e.getAttribute('aria-label') ?? e.textContent).includes(${JSON.stringify(name)}))`;
-
-async function choose(browser: Browser, name: string) {
-  await click(browser, row(name), `the row ${name}`);
-  await browser.page.waitFor(
-    `document.getElementById('file-path').textContent === ${JSON.stringify(name)}`,
-  );
-}
-
-/** Each diagram has been drawn, or says why not. */
 const diagramsSettled = (count: number) => `(() => {
   const all = [...document.querySelectorAll('#rendered .diagram')];
   all.find((d) => !d.querySelector('iframe:not(.drawing), .diagram-note'))?.scrollIntoView();
@@ -301,23 +214,14 @@ const pictures = (selector: string, count: number) => `(() => {
   return all.length === ${count} && all.every((i) => i.complete && i.naturalWidth > 0);
 })()`;
 
-const pause = (time: number) => new Promise((done) => setTimeout(done, time));
-
-const INLINE_STYLE = /^Applying inline style violates .*'style-src 'self''/;
-const REFUSED = /violates the following Content Security Policy directive/;
 const PICTURE_ADDRESS = /\/bytes\/\d+\/\d+\/new$/;
 
 /**
  * The console errors that are expected, each with its reason. Anything else
  * fails.
  */
-const EXPECTED: ((text: string, url: string) => boolean)[] = [
-  // The tree (@pierre/trees) and the diff component (@pierre/diffs) add
-  // `<style>` elements to their shadow roots: a measured scroll bar width, an
-  // empty style for the tree's guide lines, and the code theme's CSS. The
-  // page's `style-src 'self'` refuses them on purpose; page/src/style.css holds
-  // the theme's colours instead, and test/page.test.ts keeps those equal.
-  (text, url) => INLINE_STYLE.test(text) && url.endsWith("/main.js"),
+const EXPECTED: Expected[] = [
+  COMPONENT_STYLES,
   // The hostile diagram's image shape: Mermaid loads the picture to measure it,
   // and the frame's `img-src data:` refuses.
   (text, url) =>
@@ -334,92 +238,20 @@ const EXPECTED: ((text: string, url: string) => boolean)[] = [
 test("the page works in a real browser, and nothing reviewed runs or loads", {
   timeout: 120_000,
 }, async (t) => {
-  assert.ok(existsSync(binary), "build first: cargo build --release --locked");
-  const chrome = await ensureBrowser();
-
-  // Short, because the control socket's path has a small limit.
-  const root = await mkdtemp(join(tmpdir(), "bpb-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-
-  // Both the proxy and the "outside" server: whatever arrives has leaked.
-  const hits: string[] = [];
-  const trap = createServer((request, response) => {
-    hits.push(request.url ?? "");
-    response.setHeader("Content-Type", "text/html");
-    response.end("<script>console.log('bp-mark')</script>");
-  });
-  trap.on("connect", (request, socket) => {
-    hits.push(request.url ?? "");
-    socket.destroy();
-  });
-  await new Promise<void>((done) => trap.listen(0, "127.0.0.1", done));
-  t.after(() => {
-    trap.closeAllConnections();
-    trap.close();
-  });
-  const trapAddress = `127.0.0.1:${(trap.address() as { port: number }).port}`;
-
-  const repo = join(root, "sample");
-  await repository(repo, `http://${trapAddress}`);
-  await mkdir(join(root, "home"));
-
-  const branchpeek = (...args: string[]) =>
-    execFileSync(binary, args, {
-      cwd: root,
-      encoding: "utf8",
-      timeout: 20_000,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: join(root, "home"),
-        BRANCHPEEK_STATE_DIR: join(root, "s"),
-        BRANCHPEEK_PORT: "0",
-      },
-    }).trim();
-
-  let key = "";
-  let origin = "";
-  const redact = (text: string) =>
-    origin ? text.replaceAll(key, "KEY").replaceAll(origin, "SERVER") : text;
-  let browser: Browser | null = null;
-  try {
-    const entrance = new URL(branchpeek("url"));
-    origin = entrance.origin;
-    key = entrance.pathname.split("/")[1] as string;
-    browser = await startBrowser(chrome, {
-      address: trapAddress,
-      direct: entrance.host,
-    });
-    await scenario(browser, () => branchpeek("--click", repo), entrance.href);
-    check(browser, origin, hits, redact);
-    await controls(browser, trapAddress, hits);
-  } catch (error) {
-    const seen = browser?.seen.errors.map((e) => `\n  ${e.text} (${e.url})`);
-    // Not the error itself: its fields could hold an address.
-    throw new Error(
-      redact(`${(error as Error).stack}\nbrowser errors:${seen?.join("")}`),
+  await withSample(t, sample, async (run) => {
+    await run.open();
+    await scenario(run.browser);
+    check(run, EXPECTED);
+    assert.ok(
+      run.browser.seen.requests.some(({ url }) => url.endsWith("/diagram")),
+      "the diagram frames' requests are recorded",
     );
-  } finally {
-    try {
-      await browser?.close();
-    } finally {
-      branchpeek("stop");
-    }
-  }
+    await controls(run);
+  });
 });
 
-async function scenario(
-  browser: Browser,
-  clickFolder: () => void,
-  entrance: string,
-) {
+async function scenario(browser: Browser) {
   const { page, seen } = browser;
-  await page.look(1400, "light");
-
-  // The entrance leads to the folder that was just clicked.
-  clickFolder();
-  await page.goto(entrance);
-  await page.waitFor("location.pathname.includes('/f/')", "the folder's page");
 
   // The tree.
   await page.waitFor(
@@ -856,59 +688,4 @@ async function hiddenWhileDrawn(browser: Browser) {
   await choose(browser, "heavy-light.mmd");
   await page.waitFor("window.bpHidden", "the reply");
   await page.waitFor(diagramsSettled(1), "the diagram that was hidden");
-}
-
-/** Nothing ran, nothing was asked of anyone else, nothing complained. */
-function check(
-  { seen }: Browser,
-  origin: string,
-  hits: string[],
-  redact: (text: string) => string,
-) {
-  assert.deepEqual(hits, [], "nothing reaches the outside");
-  // What the policy refused was never sent: the trap saw nothing of it, and
-  // each refusal is a console error that must be one of the expected.
-  const elsewhere = seen.requests
-    .filter(({ refused }) => !refused)
-    .map(({ url }) => url)
-    .filter(
-      (url) =>
-        !/^(data|blob|about):/.test(url) && new URL(url).origin !== origin,
-    );
-  assert.deepEqual(elsewhere.map(redact), [], "only the server is asked");
-  assert.ok(seen.requests.length > 10, "requests are recorded");
-  assert.ok(
-    seen.requests.some(({ url }) => url.endsWith("/diagram")),
-    "the diagram frames' requests are recorded",
-  );
-  assert.deepEqual(seen.said.map(redact), [], "nothing from a file runs");
-  assert.deepEqual(seen.popups.map(redact), [], "no window is opened");
-  const unexpected = seen.errors.filter(
-    ({ text, url }) => !EXPECTED.some((expected) => expected(text, url)),
-  );
-  assert.deepEqual(
-    unexpected.map((e) => redact(`${e.text} (${e.url})`)),
-    [],
-    "no unexpected errors",
-  );
-}
-
-/** A leak would be seen: both kinds of outside address reach the trap. */
-async function controls(
-  { page, seen }: Browser,
-  trapAddress: string,
-  hits: string[],
-) {
-  for (const url of [
-    `http://${trapAddress}/control`,
-    "http://outside.invalid/control",
-  ]) {
-    await page.goto(url);
-    assert.ok(hits.includes(url), `the trap sees ${url}`);
-    assert.ok(
-      seen.requests.some((made) => made.url === url && !made.refused),
-      `the record holds ${url}`,
-    );
-  }
-  assert.ok(seen.said.includes("bp-mark"), "a script's mark is seen");
 }

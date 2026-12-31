@@ -15,6 +15,7 @@ import {
   createSlugger,
   decodeEntities,
   htmlPieces,
+  linkedFile,
   MAX_DEPTH,
   MAX_ELEMENTS,
   MAX_PICTURES,
@@ -35,7 +36,7 @@ import {
 import type { Renderer } from "../rendered-view.ts";
 import { THEMES } from "../setup.ts";
 
-const lex = createLexer(
+export const lex = createLexer(
   () => new Worker("/lex-worker.js", { type: "module" }),
   LEX_TIME,
 );
@@ -53,7 +54,7 @@ type Picture = {
 };
 type Code = { code: HTMLElement; language: Language; text: string };
 
-type Page = {
+export type Page = {
   side: Side;
   /** The document's own path on this side. */
   from: string;
@@ -71,7 +72,7 @@ type Page = {
 };
 
 /** Thrown when a document has drawn all it may. */
-const FULL = new Error("full");
+export const FULL = new Error("full");
 
 function make<K extends keyof HTMLElementTagNameMap>(
   page: Page,
@@ -138,9 +139,11 @@ function control(
 
 function goToHeading(page: Page, from: HTMLElement, name: string): void {
   const area = from.closest<HTMLElement>("#rendered");
-  const found = from
-    .closest(".markdown")
-    ?.querySelector<HTMLElement>(`#${CSS.escape(`md-${page.side}-${name}`)}`);
+  // A notebook's text cells are one document.
+  const whole = from.closest(".notebook") ?? from.closest(".markdown");
+  const found = whole?.querySelector<HTMLElement>(
+    `#${CSS.escape(`md-${page.side}-${name}`)}`,
+  );
   if (!area || !found) return;
   area.scrollTop +=
     found.getBoundingClientRect().top - area.getBoundingClientRect().top;
@@ -173,7 +176,9 @@ function link(
   } else {
     const { path } = target;
     control(made, "md-file", () => {
-      const number = fileNumber(page, path);
+      const { files } = page.chosen;
+      const listed = sideFiles(files, page.side);
+      const number = linkedFile(files, listed, path);
       if (number !== null) page.open(number);
     });
     page.links.push({ link: made, path, title });
@@ -181,20 +186,8 @@ function link(
   inline(page, made, token.tokens, depth);
 }
 
-/** The listed file a link leads to: of this side, or one deleted since. */
-function fileNumber(
-  page: Page,
-  path: string,
-  listed = sideFiles(page.chosen.files, page.side),
-): number | null {
-  const found = listed.get(path);
-  if (found !== undefined) return found;
-  const other = page.chosen.files.findIndex((entry) => entry.path === path);
-  return other < 0 ? null : other;
-}
-
 /** Says which links lead to a listed file, as the list is now. */
-function markLinks(page: Page): void {
+export function markLinks(page: Page): void {
   const listed = sideFiles(page.chosen.files, page.side);
   const every = new Set(page.chosen.files.map((entry) => entry.path));
   for (const { link, path, title } of page.links) {
@@ -266,7 +259,7 @@ function fenceLanguage(name: string): Language {
   return languageFor(`x.${name}`);
 }
 
-function codeBlock(page: Page, parent: Node, token: Tokens.Code): void {
+export function codeBlock(page: Page, parent: Node, token: Tokens.Code): void {
   const name = (token.lang ?? "").trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
   const pre = make(page, "pre", parent);
   pre.tabIndex = 0;
@@ -388,7 +381,7 @@ function draw(page: Page, parent: Node, token: Token, depth: number): void {
   }
 }
 
-async function colour(codes: readonly Code[]): Promise<void> {
+export async function colour(codes: readonly Code[]): Promise<void> {
   let lines = COLOUR_LINES;
   let chars = COLOUR_CHARS;
   const started = performance.now();
@@ -440,7 +433,10 @@ function instead(picture: Picture, sentence: string): void {
 /** Failures that say nothing about one picture but about the whole view. */
 const WHOLE = ["aborted", "stale", "unreachable", "gone", "repository", "busy"];
 
-async function loadPictures(page: Page, signal: AbortSignal): Promise<void> {
+export async function loadPictures(
+  page: Page,
+  signal: AbortSignal,
+): Promise<void> {
   const { snapshot, files } = page.chosen;
   const listed = sideFiles(files, page.side);
   // One request for each file, however often the document shows it.
@@ -482,6 +478,49 @@ async function loadPictures(page: Page, signal: AbortSignal): Promise<void> {
   await Promise.all(all);
 }
 
+/** The state of one side's document, before anything is drawn. */
+export function createPage(
+  side: Side,
+  chosen: Chosen,
+  open: (number: number) => void,
+): Page {
+  return {
+    side,
+    from: sidePath(chosen.entry, side),
+    chosen,
+    open,
+    slugger: createSlugger(),
+    left: MAX_ELEMENTS,
+    links: [],
+    pictures: [],
+    codes: [],
+    diagrams: 0,
+  };
+}
+
+/** Draws lexed tokens into `parent`. It throws `FULL`. */
+export function writeTokens(
+  page: Page,
+  parent: Node,
+  tokens: readonly Token[],
+): void {
+  for (const token of tokens) draw(page, parent, token, 0);
+}
+
+/** Says which links lead somewhere, and what stands where a picture will be. */
+export function standIns(page: Page): void {
+  markLinks(page);
+  const { files } = page.chosen;
+  const listed = sideFiles(files, page.side);
+  for (const picture of page.pictures) {
+    const target = pictureTarget(picture.href, page.from, files, listed);
+    instead(
+      picture,
+      "instead" in target ? target.instead : "Loading the picture…",
+    );
+  }
+}
+
 export const drawMarkdown: Renderer = async ({
   side,
   chosen,
@@ -497,23 +536,12 @@ export const drawMarkdown: Renderer = async ({
   if (tooMuch(source)) return paragraph("rendered-note", TOO_MUCH);
   const tokens = await lex(source, signal);
   if (!tokens) return paragraph("rendered-note", TOO_MUCH);
-  const page: Page = {
-    side,
-    from: sidePath(chosen.entry, side),
-    chosen,
-    open,
-    slugger: createSlugger(),
-    left: MAX_ELEMENTS,
-    links: [],
-    pictures: [],
-    codes: [],
-    diagrams: 0,
-  };
+  const page = createPage(side, chosen, open);
   const made = document.createElement("article");
   made.className = "markdown";
   made.setAttribute("aria-label", `The ${side} version of ${page.from}`);
   try {
-    for (const token of tokens) draw(page, made, token, 0);
+    writeTokens(page, made, tokens);
   } catch (error) {
     if (error !== FULL) {
       return paragraph("rendered-note", TOO_MUCH);
@@ -525,16 +553,7 @@ export const drawMarkdown: Renderer = async ({
       ),
     );
   }
-  markLinks(page);
-  // What stands where a picture will be.
-  const listed = sideFiles(chosen.files, side);
-  for (const picture of page.pictures) {
-    const target = pictureTarget(picture.href, page.from, chosen.files, listed);
-    instead(
-      picture,
-      "instead" in target ? target.instead : "Loading the picture…",
-    );
-  }
+  standIns(page);
   await colour(page.codes);
   return {
     node: made,

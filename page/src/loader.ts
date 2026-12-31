@@ -1,5 +1,5 @@
-// Loads pictures from the server, few at a time: it answers only so many
-// requests at once, and one view may ask for many.
+// Loads pictures and fonts from the server, few at a time: it answers only so
+// many requests at once, and one view may ask for many.
 
 import { ANSWER_TIME, BUSY_WAIT, Failure, whyNoPicture } from "./api.ts";
 import { createQueue } from "./queue.ts";
@@ -71,6 +71,37 @@ export function loadPicture(
       // An image says nothing about why it failed: ask once.
       const why = await whyNoPicture(url, signal);
       if (why !== "busy") return why;
+      if (tries === BUSY_TRIES) {
+        throw new Failure(
+          "busy",
+          "The server is busy with other requests. Try again shortly.",
+        );
+      }
+      await pause(BUSY_WAIT, signal);
+    }
+  }, signal);
+}
+
+/**
+ * The bytes at `url`, or null where the server sends none. Throws as
+ * `loadPicture` does.
+ */
+export function loadBytes(
+  url: string,
+  signal: AbortSignal,
+): Promise<Blob | null> {
+  return queue(async () => {
+    for (let tries = 0; ; tries++) {
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_TIME)]),
+        });
+        if (response.ok) return await response.blob();
+        await response.body?.cancel();
+      } catch {
+        // Why is asked next.
+      }
+      if ((await whyNoPicture(url, signal)) !== "busy") return null;
       if (tries === BUSY_TRIES) {
         throw new Failure(
           "busy",

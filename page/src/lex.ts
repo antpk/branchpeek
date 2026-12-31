@@ -13,7 +13,7 @@ export type Lexing = {
   onmessage: ((event: MessageEvent) => void) | null;
   onmessageerror: ((event: MessageEvent) => void) | null;
   onerror: ((event: never) => void) | null;
-  postMessage(source: string): void;
+  postMessage(source: string | string[]): void;
   terminate(): void;
 };
 
@@ -29,14 +29,14 @@ export function createLexer(start: () => Lexing, time: number) {
     worker?.terminate();
     worker = null;
   };
-  const ask = (source: string, signal: AbortSignal) =>
-    new Promise<Token[] | null>((resolve, reject) => {
+  const ask = <T>(source: string | string[], signal: AbortSignal) =>
+    new Promise<T | null>((resolve, reject) => {
       signal.throwIfAborted();
       const done = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", stop);
       };
-      const answer = (tokens: Token[] | null) => {
+      const answer = (tokens: T | null) => {
         done();
         resolve(tokens);
       };
@@ -61,6 +61,14 @@ export function createLexer(start: () => Lexing, time: number) {
         fail();
       }
     });
-  return (source: string, signal: AbortSignal) =>
-    queue(() => ask(source, signal), signal);
+  /** A list of documents gives a list of their tokens. */
+  function lex(source: string, signal: AbortSignal): Promise<Token[] | null>;
+  function lex(
+    sources: string[],
+    signal: AbortSignal,
+  ): Promise<Token[][] | null>;
+  function lex(source: string | string[], signal: AbortSignal) {
+    return queue(() => ask(source, signal), signal);
+  }
+  return lex;
 }

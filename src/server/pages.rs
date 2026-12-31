@@ -19,6 +19,10 @@ pub enum Route<'a> {
     Worker,
     /// The frame that draws a diagram. It holds no secret.
     Diagram,
+    /// The frame that draws an HTML file. It holds no secret.
+    Html,
+    /// The frame that draws a PDF. It holds no secret.
+    Pdf,
     /// The entrance: the page that says it is opening, then what its script
     /// asks: where to go, and, after a list, the next click. The number is as
     /// sent.
@@ -63,6 +67,8 @@ pub fn route<'a>(target: &'a str, key: &Key) -> (Route<'a>, bool) {
         "/open.js" => Some(Route::OpenScript),
         "/lex-worker.js" => Some(Route::Worker),
         "/diagram" => Some(Route::Diagram),
+        "/html" => Some(Route::Html),
+        "/pdf" => Some(Route::Pdf),
         _ => None,
     };
     if let Some(route) = open {
@@ -273,6 +279,8 @@ mod tests {
         assert_eq!(route("/open.js", key), (Route::OpenScript, false));
         assert_eq!(route("/lex-worker.js", key), (Route::Worker, false));
         assert_eq!(route("/diagram", key), (Route::Diagram, false));
+        assert_eq!(route("/html", key), (Route::Html, false));
+        assert_eq!(route("/pdf", key), (Route::Pdf, false));
         for (rest, expected) in [
             ("/", Route::List),
             ("/?a=/b", Route::List),
@@ -317,6 +325,8 @@ mod tests {
             "//open",
             "/main.js/",
             "/diagram/",
+            "/html/",
+            "/pdf/",
         ] {
             assert_eq!(route(target, key), (Route::Missing, false), "{target}");
         }
