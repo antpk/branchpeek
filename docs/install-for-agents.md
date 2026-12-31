@@ -48,6 +48,8 @@ install -m 755 "$N/branchpeek" "$HOME/.local/bin/branchpeek"
 
 Check: it prints `branchpeek` and a version number.
 
+- `tar` or `install` fails: show the person the message. Do not use `sudo`.
+
 ## 3. Try it
 
 In the folder of any git repository:
@@ -55,7 +57,7 @@ In the folder of any git repository:
 ```sh
 "$HOME/.local/bin/branchpeek" . >/dev/null
 "$HOME/.local/bin/branchpeek" status
-curl -s -o /dev/null -w '%{http_code}\n' "$("$HOME/.local/bin/branchpeek" url)"
+printf 'url = "%s"\n' "$("$HOME/.local/bin/branchpeek" url)" | curl -s -o /dev/null -w '%{http_code}\n' -K -
 ```
 
 Check: `branchpeek is running on port 7420`, then `200`.
@@ -110,6 +112,8 @@ Repeat steps 1 and 2 with the new version. The next `branchpeek` command replace
 
 Check: after step 3, `status` does not say `another build`. The button stays as it is.
 
+- It still says `another build`: run `"$HOME/.local/bin/branchpeek" stop`, then step 3 again.
+
 ## Uninstall
 
 Ask the person, then remove the action from each T3 Code project it was added to. Then:
@@ -121,3 +125,6 @@ rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/branchpeek"
 ```
 
 Check: `ls "$HOME/.local/bin/branchpeek"` reports that there is no such file.
+
+- `No such file or directory` from `rm`: it is already gone; carry on.
+- A server still runs after the program is removed (for example `pgrep -af 'branchpeek serve'` lists one): ask the person before ending that process.

@@ -157,8 +157,8 @@ impl StateDir {
     }
 
     /// Takes a lock descriptor handed over by the starting command: it must
-    /// be the same file as the lock in this folder, and it must hold the
-    /// lock. The adopted lock is held until it is dropped.
+    /// be the same file as the lock in this folder, and no other open file
+    /// may hold the lock. The adopted lock is held until it is dropped.
     pub fn adopt_lock(&self, fd: libc::c_int) -> io::Result<ServerLock> {
         let path = self.dir.join(LOCK_FILE);
         let cannot = |e: io::Error| {

@@ -222,7 +222,7 @@ fn action_command(path: &Path, port: u16) -> io::Result<String> {
             path.display()
         ))
     })?;
-    if text.contains(['"', '$', '`', '\\']) {
+    if text.contains(['"', '$', '`', '\\', '!']) || text.contains(char::is_control) {
         return Err(io::Error::other(format!(
             "cannot print the action: this program's path holds a character a shell reads differently: {text}"
         )));
@@ -287,6 +287,8 @@ mod tests {
             "/made/up/`branchpeek`",
             "/made/up/br\"anchpeek",
             "/made/up/br\\anchpeek",
+            "/made/up/branch!peek",
+            "/made/up/branch\npeek",
         ] {
             assert!(
                 action_command(Path::new(path), server::client::DEFAULT_PORT).is_err(),

@@ -97,7 +97,9 @@ export function packageRelease(
       { encoding: "utf8" },
     );
     if (tar.status !== 0)
-      throw new Error(`tar failed: ${tar.stderr.trim() || tar.status}`);
+      throw new Error(
+        `tar failed: ${tar.error?.message ?? (tar.stderr.trim() || tar.status)}`,
+      );
     const hex = createHash("sha256")
       .update(readFileSync(archive))
       .digest("hex");

@@ -746,26 +746,29 @@ fn launches_at_once_make_one_server() {
         wait_until("one server", || sandbox.servers().len() == 1);
         // The one that stays holds the lock and listens on the port the
         // addresses name: a starting command handed it both before it ran.
-        let server = sandbox.server();
-        let inodes = listening_inodes(addresses[0].port);
-        assert!(
-            !inodes.is_empty(),
-            "nothing listens on {}",
-            addresses[0].port
-        );
-        let targets: Vec<PathBuf> = descriptors_of(server)
-            .into_iter()
-            .map(|(_, target)| target)
-            .collect();
-        assert!(
-            targets.contains(&sandbox.state().join("server.lock")),
-            "the server holds no lock: {targets:?}"
-        );
-        assert!(
-            targets.iter().any(|target| listens_on(target, &inodes)),
-            "the server holds no listener on {}: {targets:?}",
-            addresses[0].port
-        );
+        // Read from `/proc`, so on Linux only.
+        if cfg!(target_os = "linux") {
+            let server = sandbox.server();
+            let inodes = listening_inodes(addresses[0].port);
+            assert!(
+                !inodes.is_empty(),
+                "nothing listens on {}",
+                addresses[0].port
+            );
+            let targets: Vec<PathBuf> = descriptors_of(server)
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect();
+            assert!(
+                targets.contains(&sandbox.state().join("server.lock")),
+                "the server holds no lock: {targets:?}"
+            );
+            assert!(
+                targets.iter().any(|target| listens_on(target, &inodes)),
+                "the server holds no listener on {}: {targets:?}",
+                addresses[0].port
+            );
+        }
         sandbox.run(&["stop"]).success();
         wait_until("no server", || sandbox.servers().is_empty());
     }
@@ -809,6 +812,7 @@ fn listens_on(target: &Path, inodes: &[u64]) -> bool {
 }
 
 /// Whether a descriptor is close-on-exec, from its fdinfo flags.
+#[cfg(target_os = "linux")]
 fn close_on_exec(pid: u32, fd: &OsStr) -> bool {
     let flags = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.display())).unwrap();
     flags
@@ -870,6 +874,7 @@ fn a_connection_made_before_the_server_starts_gets_an_answer() {
     server.0.wait().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_handed_over_descriptors_reach_no_child_of_the_server() {
     let sandbox = Sandbox::new();

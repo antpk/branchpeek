@@ -13,10 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { packageRelease, releaseName } from "../scripts/package.ts";
 
 const root = mkdtempSync(join(tmpdir(), "package-test-"));
+after(() => rmSync(root, { recursive: true, force: true }));
 mkdirSync(join(root, "page", "dist"), { recursive: true });
 writeFileSync(
   join(root, "Cargo.toml"),

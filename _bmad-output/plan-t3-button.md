@@ -2,7 +2,10 @@
 title: 'Part 7: T3 Code button, downloads and install guides'
 type: feature
 created: '2026-12-31'
-status: building
+status: in-review
+baseline_revision_note: review diff is a2ea193..HEAD
+review: thorough
+review_source: pinned
 baseline_revision: 'a2ea193'
 ---
 
