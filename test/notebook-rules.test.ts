@@ -85,6 +85,17 @@ test("the markers of a JPEG that have no length", () => {
   assert.equal(of(0xff, 0xd9), null);
   assert.equal(of(0xff, 0xda, 0, 2), null);
   assert.equal(of(0xff, 0xe0, 0, 0), null);
+  // Where a decoder goes on from here is not where a length would lead.
+  assert.equal(of(0xff, 0x00, 0, 6, 0, 0, 0, 0), null);
+  assert.equal(of(0xff, 0xff, 0x00, 0, 2), null);
+  assert.equal(of(0xff, 0xd8), null);
+  assert.equal(of(0x12, 0x34), null);
+  // Two frames.
+  const frame = [0xff, 0xc0, 0, 8, 8, 0, 2, 1, 44, 0];
+  assert.equal(
+    pictureSize(bytes([0xff, 0xd8], frame, frame), "image/jpeg"),
+    null,
+  );
 });
 
 test("a PNG begins with its header", () => {

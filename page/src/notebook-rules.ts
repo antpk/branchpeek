@@ -95,34 +95,41 @@ export function pictureSize(bytes: Uint8Array, type: PictureType): Size | null {
         : null;
     }
     if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-    // The segments of a JPEG, up to the one that starts the frame.
+    // The segments of a JPEG up to its data, with one that starts the frame.
+    // Whatever a decoder might read otherwise than here is refused.
+    let found: Size | null = null;
     for (let at = 2; at < bytes.length; ) {
       if (bytes[at] !== 0xff) return null;
       const code = view.getUint8(at + 1);
       if (code === 0xff) {
         at++;
-      } else if (code === 0x01 || (code >= 0xd0 && code <= 0xd8)) {
+      } else if (code === 0x01 || (code >= 0xd0 && code <= 0xd7)) {
         // A marker alone, with no length after it.
         at += 2;
-      } else if (code === 0xd9 || code === 0xda) {
-        // The end, or the picture's data, with no frame before it.
+      } else if (code === 0xda) {
+        return found;
+      } else if (code === 0x00 || code === 0xd8 || code === 0xd9) {
+        // No marker, another start, or the end.
         return null;
-      } else if (
-        code >= 0xc0 &&
-        code <= 0xcf &&
-        code !== 0xc4 &&
-        code !== 0xc8 &&
-        code !== 0xcc
-      ) {
-        return made(view.getUint16(at + 7), view.getUint16(at + 5));
       } else {
         const length = view.getUint16(at + 2);
         // It counts itself.
         if (length < 2) return null;
+        if (
+          code >= 0xc0 &&
+          code <= 0xcf &&
+          code !== 0xc4 &&
+          code !== 0xc8 &&
+          code !== 0xcc
+        ) {
+          if (found) return null;
+          found = made(view.getUint16(at + 7), view.getUint16(at + 5));
+          if (!found) return null;
+        }
         at += 2 + length;
       }
     }
-    return null;
+    return found;
   } catch {
     // It ends too soon.
     return null;

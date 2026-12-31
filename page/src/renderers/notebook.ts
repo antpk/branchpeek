@@ -7,7 +7,13 @@ import { ansiSpans } from "../ansi.ts";
 import { drawFrame } from "../html-frame.ts";
 import { resolveResources } from "../html-resources.ts";
 import type { Want } from "../html-rules.ts";
-import { classify, MAX_CHARS, TOO_MUCH, tooMuch } from "../markdown-rules.ts";
+import {
+  classify,
+  MAX_CELLS,
+  MAX_CHARS,
+  TOO_MUCH,
+  tooMuch,
+} from "../markdown-rules.ts";
 import {
   BAD_PICTURE,
   type Cell,
@@ -175,10 +181,11 @@ async function lexCells(
   signal: AbortSignal,
 ): Promise<(Token[] | null)[]> {
   let left = MAX_CHARS;
+  const room = { cells: MAX_CELLS };
   const sources: string[] = [];
   const places = cells.map((cell) => {
     if (cell.kind !== "markdown") return -1;
-    if (cell.source.length > left || tooMuch(cell.source)) return -1;
+    if (cell.source.length > left || tooMuch(cell.source, room)) return -1;
     left -= cell.source.length;
     return sources.push(cell.source) - 1;
   });

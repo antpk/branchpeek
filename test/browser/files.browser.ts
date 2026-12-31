@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { BAD_PICTURE } from "../../page/src/notebook.ts";
 import {
   HUGE_PICTURE,
+  MARKDOWN_AS_TEXT,
   MAX_FRAMES,
   TOO_MANY_FRAMES,
 } from "../../page/src/notebook-rules.ts";
@@ -321,6 +322,18 @@ function loopNotebook(): string {
   return notebook([cell(html.map((text) => shown({ "text/html": text })))]);
 }
 
+/** Tables that are each within the limit, and together past it. */
+function tableNotebook(): string {
+  const source = `${"|x".repeat(100)}|\n${"|-".repeat(100)}|\n${"|x|\n".repeat(98)}`;
+  return notebook(
+    Array.from({ length: 21 }, () => ({
+      cell_type: "markdown",
+      metadata: {},
+      source,
+    })),
+  );
+}
+
 const words = (side: Side) =>
   notebook([
     { cell_type: "markdown", metadata: {}, source: `The ${side} words` },
@@ -346,6 +359,7 @@ function sample(trap: string, own: Own, fonts: Record<Side, Buffer>): Sample {
       "changed.pdf": pages(2, PAGE.width, PAGE.height),
       "pictures.ipynb": pictureNotebook(),
       "loop.ipynb": loopNotebook(),
+      "tables.ipynb": tableNotebook(),
       "locked.pdf": lockedPdf(),
       "clobber.html": clobber(),
       "hostile.ipynb": hostileNotebook(trap, own),
@@ -707,6 +721,7 @@ async function notebooks(run: Run) {
   );
 
   for (const [name, sentence] of [
+    ["tables.ipynb", MARKDOWN_AS_TEXT],
     ["faulty.ipynb", "This notebook is not valid JSON."],
     ["older.ipynb", "Only notebooks of format 4 are shown"],
     ["huge.ipynb", "Too large to show:"],

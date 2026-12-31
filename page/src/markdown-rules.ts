@@ -22,8 +22,10 @@ export const TOO_MUCH =
 /**
  * Whether this is too much to lex and draw. What it lets through and is still
  * slow to lex, `lex.ts` stops.
+ * The cells of its tables are taken from `room`, which texts that are drawn
+ * together share.
  */
-export function tooMuch(text: string): boolean {
+export function tooMuch(text: string, room = { cells: MAX_CELLS }): boolean {
   if (text.length > MAX_CHARS) return true;
   const lines = text.split(/\r\n?|\n/);
   // Stops at the first thing that is not a quote or list marker.
@@ -47,7 +49,10 @@ export function tooMuch(text: string): boolean {
       columns = Math.max(columns, cells.split("|").length);
     }
   }
-  return columns * lines.length > MAX_CELLS;
+  const cells = columns * lines.length;
+  if (cells > room.cells) return true;
+  room.cells -= cells;
+  return false;
 }
 
 const NAMED: Record<string, string> = {

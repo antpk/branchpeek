@@ -15,6 +15,12 @@ export const MAX_BYTES = 8 * 1024 * 1024;
  */
 export const MAX_INSERTED = 32 * 1024 * 1024;
 export const MAX_IMPORT_DEPTH = 3;
+/**
+ * References of CSS followed, and characters of it searched for them, in all:
+ * a sheet imported many times is searched each time.
+ */
+export const MAX_REFERENCES = 20_000;
+export const MAX_SCANNED = 8 * 1024 * 1024;
 
 const FONT_NAME = /\.(woff2?|ttf|otf)$/i;
 /** In place of a reference that is not followed: it loads nothing. */
@@ -127,6 +133,8 @@ export async function resolveResources(
   let leftOut = false;
   let used = 0;
   let inserted = 0;
+  let references = 0;
+  let scanned = 0;
   const texts = new Map<number, string | null>();
   const urls = new Map<number, string | null>();
 
@@ -214,12 +222,21 @@ export async function resolveResources(
     base: string,
     depth: number,
   ): Promise<string> => {
+    // Not searched, so not kept either: it could name anything.
+    if (scanned + css.length > MAX_SCANNED) {
+      leftOut = true;
+      return "";
+    }
+    scanned += css.length;
     const pieces: string[] = [];
     let at = 0;
     for (const { start, end, href, condition } of cssReferences(css)) {
       pieces.push(css.slice(at, start));
       at = end;
-      if (condition === undefined) {
+      if (++references > MAX_REFERENCES) {
+        leftOut = true;
+        if (condition === undefined) pieces.push(NOTHING);
+      } else if (condition === undefined) {
         // A browser reads an address without the spaces around it.
         const address = href.trim();
         if (isData(address) || address.startsWith("#")) {

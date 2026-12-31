@@ -6,6 +6,7 @@ import {
   decodeEntities,
   dropComments,
   htmlPieces,
+  MAX_CELLS,
   MAX_CHARS,
   pictureTarget,
   sideFiles,
@@ -179,4 +180,13 @@ test("the line breaks around raw HTML go, in no time", () => {
   const started = performance.now();
   assert.equal(trimBreaks(long), long);
   assert.ok(performance.now() - started < 1000);
+});
+
+test("texts drawn together share the cells of their tables", () => {
+  const table = `${"|x".repeat(100)}|\n${"|-".repeat(100)}|\n${"|x|\n".repeat(98)}`;
+  const room = { cells: MAX_CELLS };
+  assert.equal(tooMuch(table), false);
+  const taken = Array.from({ length: 30 }, () => tooMuch(table, room));
+  assert.equal(taken.indexOf(true), Math.floor(MAX_CELLS / 10_100));
+  assert.equal(tooMuch("no table", room), false);
 });

@@ -4,6 +4,7 @@ import {
   cssReferences,
   MAX_BYTES,
   MAX_FILES,
+  MAX_REFERENCES,
   resolveResources,
   type Source,
 } from "../page/src/html-resources.ts";
@@ -253,4 +254,43 @@ test("hostile CSS of 2 MiB takes no more than one pass", async () => {
     const took = performance.now() - started;
     assert.ok(took < 3000, `shape ${i} took ${Math.round(took)} ms`);
   }
+});
+
+test("references and searched text have one budget for a whole file", async () => {
+  const twice = "@import 'a.css';@import 'a.css';";
+  const full = (part: string) =>
+    twice + part.repeat(Math.floor((2 * 1024 * 1024 - 100) / part.length));
+  for (const [name, part] of [
+    ["outside", "url(http:)"],
+    ["long", `url(${"%41/".repeat(500)}a)`],
+    ["plain", ";"],
+    ["listed", "url(a.png)"],
+  ] as const) {
+    const { source, listed } = side({ "a.css": full(part), "a.png": "" });
+    const started = performance.now();
+    const { leftOut } = await resolveResources(
+      want({ sheets: [{ id: 0, href: "a.css" }] }),
+      "a.html",
+      listed,
+      source,
+    );
+    const took = performance.now() - started;
+    assert.equal(leftOut, true, name);
+    assert.ok(took < 2000, `${name} took ${Math.round(took)} ms`);
+  }
+  // Past the budget, a reference of any place loads nothing.
+  const { source, listed, read } = side({ "a.png": "A", "b.css": "p{}" });
+  const { have } = await resolveResources(
+    want({
+      styles: [
+        { id: 0, text: "url(#a)".repeat(MAX_REFERENCES) },
+        { id: 1, text: "@import 'b.css';x{y:url(a.png)}" },
+      ],
+    }),
+    "a.html",
+    listed,
+    source,
+  );
+  assert.equal(have.styles[1]?.text, 'x{y:url("data:,")}');
+  assert.deepEqual(read, []);
 });
